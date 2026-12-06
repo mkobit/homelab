@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "homelab",
+  "project_id": "af7911a5-42f2-48a4-9651-fa9a1d90a5f5"
+}
