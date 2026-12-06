@@ -1,0 +1,15 @@
+.env
+.env.local
+.env.*.local
+*.log
+*.pid
+.scratch/
+
+# Beads auto-export backup — Dolt is the source of truth (bd dolt push/pull).
+.beads/issues.jsonl
+
+# bd 1.2+ Smart Gate runtime lock (repo root, not inside .beads/).
+.beads.gate.lock
+
+# Personal Claude Code overrides.
+.claude/settings.local.json
