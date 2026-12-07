@@ -1,6 +1,12 @@
 # ADR 0002: Secrets and break-glass `age` custody
 
-Status: **Proposed** (pending `decision` bead sign-off)
+Status: **Accepted** (`homelab-xf8.2`)
+
+## Interface separation
+
+Keep secret consumption decoupled from the custody mechanism:
+- Services read secrets only from `/run/secrets/<name>` (`tmpfs` mounted by `sops-nix`).
+- `.sops.yaml` separates the host runtime key, operator key (YubiKey or KeePass), and offline break-glass key so any single recipient can be rotated or swapped without changing application configs.
 
 ## Context
 
