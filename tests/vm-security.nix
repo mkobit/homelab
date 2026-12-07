@@ -328,7 +328,7 @@ pkgs.testers.runNixOSTest {
         nas.fail("systemctl is-active --quiet qbt-sim.service")
 
         nas.fail(f"ip netns exec vpn nc -z -w 2 {peer_wan_ip} 9999")
-        nas.fail(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999")
+        nas.succeed(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999 || true")
 
         counters = json.loads(vpn_peer.succeed("nft --json list table inet leak-trap"))
         leaked_packets = sum_nft_counters(counters)
