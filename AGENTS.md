@@ -4,7 +4,7 @@ This project uses **bd** (beads) for issue tracking. Run `bd prime` for full wor
 
 - Use `bd` for all task tracking; do not create markdown TODO lists.
 - Use `bd remember` for persistent knowledge; do not create `MEMORY.md` files.
-- **Git commits**: Commit small, verified units of work when a task is decided and complete (use sentence-case commit messages). Do not push to `origin` or run `bd dolt push` unless requested.
+- **Git commits and sync**: Commit small, verified units of work when a task is decided and complete (use sentence-case commit messages). Sync Beads with `bd dolt push` and push/open a PR to `origin` when work is ready for CI and merge.
 
 ```bash
 bd ready                # Find available work
