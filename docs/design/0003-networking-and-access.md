@@ -1,6 +1,6 @@
 # ADR 0003: Tailscale overlay, Eero LAN, and VPN isolation
 
-Status: **Proposed** (pending `decision` bead sign-off)
+Status: **Accepted** (`homelab-xf8.3`, pending deeper pre-deploy security verification)
 
 ## Context
 
