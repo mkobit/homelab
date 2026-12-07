@@ -97,11 +97,17 @@ pkgs.testers.runNixOSTest {
         serviceConfig = {
           NetworkNamespacePath = "/run/netns/vpn";
           BindReadOnlyPaths = [ "/etc/netns/vpn/resolv.conf:/etc/resolv.conf" ];
-          ExecStart = pkgs.writeShellScript "qbt-sim-run" ''
-            exec ${pkgs.socat}/bin/socat \
-              TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
-              SYSTEM:'printf "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok"'
-          '';
+          ExecStart =
+            let
+              replyScript = pkgs.writeShellScript "qbt-http-reply" ''
+                printf 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok'
+              '';
+            in
+            pkgs.writeShellScript "qbt-sim-run" ''
+              exec ${pkgs.socat}/bin/socat \
+                TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
+                EXEC:${replyScript}
+            '';
           Restart = "no";
         };
       };
@@ -200,9 +206,9 @@ pkgs.testers.runNixOSTest {
         "ip link set wg0 up"
     )
     vpn_peer.succeed(
-        "systemd-run --unit=vpn-tunnel-http ${pkgs.bash}/bin/bash -c "
-        "'exec ${pkgs.socat}/bin/socat TCP-LISTEN:80,bind=10.200.0.1,reuseaddr,fork "
-        "SYSTEM:\"printf \\\"HTTP/1.1 200 OK\\\\r\\\\nContent-Length: 6\\\\r\\\\n\\\\r\\\\nvpn-ok\\\"\"'"
+        "systemd-run --unit=vpn-tunnel-http "
+        "${pkgs.socat}/bin/socat TCP-LISTEN:80,bind=10.200.0.1,reuseaddr,fork "
+        "EXEC:${pkgs.writeShellScript "vpn-http-reply" "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\n\\r\\nvpn-ok'"}"
     )
     vpn_peer.succeed(
         "nft -f - <<'EOF'\n"
@@ -264,9 +270,8 @@ pkgs.testers.runNixOSTest {
         )
         nas.succeed(
             "systemd-run --unit=sim-cont-web --property=NetworkNamespacePath=/run/netns/sim-container "
-            "${pkgs.bash}/bin/bash -c "
-            "'exec ${pkgs.socat}/bin/socat TCP-LISTEN:8080,bind=10.88.0.10,reuseaddr,fork "
-            "SYSTEM:\"printf \\\"HTTP/1.1 200 OK\\\\r\\\\nContent-Length: 7\\\\r\\\\n\\\\r\\\\nleaked!\\\"\"'"
+            "${pkgs.socat}/bin/socat TCP-LISTEN:8080,bind=10.88.0.10,reuseaddr,fork "
+            "EXEC:${pkgs.writeShellScript "sim-cont-reply" "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\n\\r\\nleaked!'"}"
         )
         # Simulate permissive netavark PREROUTING DNAT and netavark forward accept
         netavark_nft = (
@@ -317,13 +322,13 @@ pkgs.testers.runNixOSTest {
             "ip -n sim-vpn-bridge route add default via 10.89.99.1"
         )
         nas.fail(f"ip netns exec sim-vpn-bridge nc -z -w 2 {peer_wan_ip} 9999")
-        nas.fail(f"printf leak | ip netns exec sim-vpn-bridge nc -u -w 1 {peer_wan_ip} 9999")
+        nas.succeed(f"printf leak | ip netns exec sim-vpn-bridge nc -u -w 1 {peer_wan_ip} 9999 || true")
 
         nas.succeed("systemctl stop wg-netns.service")
         nas.fail("systemctl is-active --quiet qbt-sim.service")
 
         nas.fail(f"ip netns exec vpn nc -z -w 2 {peer_wan_ip} 9999")
-        nas.fail(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999")
+        nas.succeed(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999 || true")
 
         counters = json.loads(vpn_peer.succeed("nft --json list table inet leak-trap"))
         leaked_packets = sum_nft_counters(counters)
