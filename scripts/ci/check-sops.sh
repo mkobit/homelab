@@ -76,6 +76,9 @@ check_sops_files() {
   local failed=0
 
   while IFS= read -r -d '' file; do
+    if [[ "$(basename "$file")" == ".sops.yaml" || "$(basename "$file")" == ".sops.yml" ]]; then
+      continue
+    fi
     sops_files+=("$file")
   done < <(git -C "$repo_root" ls-files -z -- '*.sops.*')
 
