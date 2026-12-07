@@ -1,0 +1,32 @@
+name: Backup tests
+
+on:
+  push:
+    paths:
+      - "scripts/backup/**"
+      - "tests/**"
+      - "config/sanoid/**"
+      - ".github/workflows/backup-tests.yml"
+  pull_request:
+    paths:
+      - "scripts/backup/**"
+      - "tests/**"
+      - "config/sanoid/**"
+      - ".github/workflows/backup-tests.yml"
+
+jobs:
+  lint-and-test:
+    name: Lint and test backup scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+
+      - name: Run shellcheck
+        run: shellcheck scripts/backup/*.sh
+
+      - name: Run bats tests
+        run: bats tests/backup.bats
