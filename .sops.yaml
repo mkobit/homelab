@@ -1,0 +1,23 @@
+# SOPS encryption configuration (see docs/design/0002-secrets-and-custody.md).
+#
+# Three-recipient custody layout (any single recipient can decrypt):
+#   1. Host runtime key: NAS NVMe host key (for example, ssh-to-age from
+#      /etc/ssh/ssh_host_ed25519_key) for unattended boot into /run/secrets/<name>.
+#   2. Operator identity: YubiKey PIV slot via age-plugin-yubikey
+#      (age1yubikey1..., --touch-policy=always).
+#   3. Break-glass identity: Dedicated software age key stored in KeePassXC
+#      (.kdbx replicated off-NAS) plus an offline paper backup.
+#
+# Replace the placeholder age1... recipients below with real public keys before
+# encrypting secrets. Never commit private age keys to Git (BR-03).
+
+creation_rules:
+  - path_regex: secrets/.*\.sops\.(yaml|json|env|ini)$
+    key_groups:
+      - age:
+          # 1. Host runtime key (NAS NVMe, unattended boot to /run/secrets).
+          - age1replacewithnashostkey0000000000000000000000000000000000
+          # 2. Operator identity (YubiKey PIV via age-plugin-yubikey).
+          - age1replacewithyubikeypivkey000000000000000000000000000000000
+          # 3. Break-glass identity (software age key in KeePassXC + paper).
+          - age1replacewithbreakglasskey000000000000000000000000000000000

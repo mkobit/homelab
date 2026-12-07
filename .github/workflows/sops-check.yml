@@ -1,0 +1,54 @@
+name: SOPS configuration and decryption check
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .sops.yaml
+      - scripts/ci/test-sops-decryption.sh
+      - .github/workflows/sops-check.yml
+      - secrets/**
+  pull_request:
+    paths:
+      - .sops.yaml
+      - scripts/ci/test-sops-decryption.sh
+      - .github/workflows/sops-check.yml
+      - secrets/**
+
+permissions:
+  contents: read
+
+jobs:
+  sops-check:
+    name: Validate SOPS config and round-trip decryption
+    runs-on: ubuntu-latest
+    env:
+      SOPS_VERSION: v3.9.4
+      AGE_VERSION: v1.2.1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SOPS, age, and shellcheck
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+          curl -fsSL "https://github.com/getsops/sops/releases/download/${SOPS_VERSION}/sops-${SOPS_VERSION}.linux.amd64" \
+            -o /tmp/sops
+          install -m 0755 /tmp/sops /usr/local/bin/sops
+
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz" \
+            -o /tmp/age.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          install -m 0755 /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
+
+          rm -rf /tmp/sops /tmp/age.tar.gz /tmp/age
+
+      - name: Lint decryption test script with shellcheck
+        run: shellcheck scripts/ci/test-sops-decryption.sh
+
+      - name: Run SOPS schema and ephemeral decryption test
+        run: bash scripts/ci/test-sops-decryption.sh
