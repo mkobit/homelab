@@ -42,7 +42,7 @@ pkgs.testers.runNixOSTest {
 
     nas.succeed("systemctl is-enabled tailscaled.service")
     nas.succeed("systemctl is-enabled tailscale-key-expiry-check.timer")
-    nas.succeed("test \"$(sysctl -n net.ipv4.conf.all.rp_filter)\" = 2")
+    nas.succeed("nft list table inet nixos-fw | grep -q 'fib saddr . mark oif exists accept'")
 
     # Validate SEC-04 key-expiry check logic against mock tailscale status --json payloads.
     nas.succeed("${pkgs.bash}/bin/bash ${../scripts/tailscale/test-check-key-expiry.sh}")
