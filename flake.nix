@@ -48,6 +48,7 @@
       };
 
       nixosModules = {
+        backups = ./modules/backups.nix;
         firewall = ./modules/firewall.nix;
         tailscale = ./modules/tailscale.nix;
       };
@@ -136,6 +137,13 @@
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
           tailscaleModule = ./modules/tailscale.nix;
+        };
+
+        vm-backup-restore = import ./tests/vm-backup-restore.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          secretsModule = ./modules/secrets.nix;
+          backupsModule = ./modules/backups.nix;
         };
       };
     };
