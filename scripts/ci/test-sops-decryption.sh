@@ -171,9 +171,9 @@ EOF
     SOPS_AGE_KEY_FILE="$key_file" sops --decrypt "$enc_rel" >"$dec_rel"
   )
 
-  if ! diff -u "${tmp_dir}/${plain_rel}" "${tmp_dir}/${dec_rel}" >/dev/null; then
+  if ! diff -u <(yq -o=json "${tmp_dir}/${plain_rel}") <(yq -o=json "${tmp_dir}/${dec_rel}") >/dev/null; then
     log_error "Decrypted output does not match original plaintext"
-    diff -u "${tmp_dir}/${plain_rel}" "${tmp_dir}/${dec_rel}" || true
+    diff -u <(yq -o=json "${tmp_dir}/${plain_rel}") <(yq -o=json "${tmp_dir}/${dec_rel}") || true
     exit 1
   fi
 
