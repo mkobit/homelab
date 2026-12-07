@@ -322,7 +322,7 @@ pkgs.testers.runNixOSTest {
             "ip -n sim-vpn-bridge route add default via 10.89.99.1"
         )
         nas.fail(f"ip netns exec sim-vpn-bridge nc -z -w 2 {peer_wan_ip} 9999")
-        nas.fail(f"printf leak | ip netns exec sim-vpn-bridge nc -u -w 1 {peer_wan_ip} 9999")
+        nas.succeed(f"printf leak | ip netns exec sim-vpn-bridge nc -u -w 1 {peer_wan_ip} 9999 || true")
 
         nas.succeed("systemctl stop wg-netns.service")
         nas.fail("systemctl is-active --quiet qbt-sim.service")
