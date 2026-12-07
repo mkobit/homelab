@@ -4,6 +4,7 @@
   imports = [
     ./storage.nix
     ../../modules/secrets.nix
+    ../../modules/storage-zfs.nix
   ];
 
   networking.hostName = lib.mkDefault "nas";
