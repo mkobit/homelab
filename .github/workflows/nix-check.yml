@@ -33,6 +33,14 @@ jobs:
       - name: Evaluate flake checks
         run: nix flake check --no-build
 
+      - name: Run Nix formatting and static lint checks
+        run: |
+          nix build \
+            .#checks.x86_64-linux.nixfmt \
+            .#checks.x86_64-linux.statix \
+            .#checks.x86_64-linux.deadnix \
+            --print-build-logs
+
       - name: Evaluate NAS system derivation
         run: nix eval .#nixosConfigurations.nas.config.system.build.toplevel.drvPath
 

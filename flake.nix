@@ -34,12 +34,54 @@
       ];
     in
     {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          sops
+          age
+          shellcheck
+          bats
+          nixfmt-rfc-style
+          statix
+          deadnix
+        ];
+      };
+
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = nasModules;
       };
 
       checks.${system} = {
+        nixfmt =
+          pkgs.runCommand "nixfmt-check"
+            {
+              nativeBuildInputs = [ pkgs.nixfmt-rfc-style ];
+            }
+            ''
+              find ${self} -name '*.nix' -exec nixfmt --check {} +
+              touch $out
+            '';
+
+        statix =
+          pkgs.runCommand "statix-check"
+            {
+              nativeBuildInputs = [ pkgs.statix ];
+            }
+            ''
+              statix check ${self}
+              touch $out
+            '';
+
+        deadnix =
+          pkgs.runCommand "deadnix-check"
+            {
+              nativeBuildInputs = [ pkgs.deadnix ];
+            }
+            ''
+              deadnix --fail ${self}
+              touch $out
+            '';
+
         vm-smoke = pkgs.testers.runNixOSTest {
           name = "nas-vm-smoke";
 
