@@ -1,0 +1,37 @@
+{ lib, ... }:
+
+{
+  imports = [
+    ./storage.nix
+  ];
+
+  networking.hostName = lib.mkDefault "nas";
+
+  # Placeholder 8-character hex host ID required by ZFS; replace with a unique ID on bare metal.
+  networking.hostId = lib.mkDefault "deadbeef";
+
+  # Power-loss metadata resilience (BR-04): ZFS and periodic scrubs.
+  boot.supportedFilesystems = [ "zfs" ];
+  boot.zfs.forceImportRoot = false;
+  services.zfs.autoScrub.enable = true;
+
+  # SMART monitoring: -n standby avoids waking spun-down HDDs for routine checks.
+  services.smartd = {
+    enable = true;
+    defaults.autodetected = "-a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)";
+  };
+
+  # OCI container runtime (ADR 0001).
+  virtualisation.podman = {
+    enable = true;
+    dockerCompat = false;
+    autoPrune.enable = true;
+  };
+  virtualisation.oci-containers.backend = "podman";
+
+  # Hardware transcoding: use AMD VA-API (/dev/dri/renderD128) on the AMD APU.
+  # Do not configure Intel QuickSync; disable AV1 hardware decode on Vega iGPUs.
+  hardware.graphics.enable = true;
+
+  system.stateVersion = "25.05";
+}
