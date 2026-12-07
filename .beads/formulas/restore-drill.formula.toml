@@ -12,20 +12,20 @@ id = "verify-custody"
 title = "Verify break-glass age key and backup credentials ({{drill_date}})"
 type = "chore"
 labels = ["human", "sec:secrets", "backups:offsite"]
-description = "Confirm offline KeePassXC / YubiKey break-glass age key decrypts backup repository credentials."
+description = "From an off-NAS host or clean VM, confirm KeePassXC / YubiKey break-glass age key decrypts backup credentials."
 
 [[steps]]
 id = "scratch-restore"
-title = "Restore ~100MB sample and DB dump to scratch ({{drill_date}})"
+title = "Restore ~100MB sample and verify Immich DB dump ({{drill_date}})"
 type = "chore"
 needs = ["verify-custody"]
 labels = ["human", "backups:offsite"]
-description = "Restore a ~100MB sample of irreplaceable data plus latest Immich PostgreSQL dump to an isolated scratch path and verify checksums/schema."
+description = "Run partial restic restore (~100MB photo sample + pg_dump), load dump into ephemeral pinned immich-postgres container, and verify assets row counts match restored sample paths."
 
 [[steps]]
 id = "record-evidence"
-title = "Sign off BR-07 restore drill ({{drill_date}})"
+title = "Sign off BR-07 restore drill and clean scratch ({{drill_date}})"
 type = "gate"
 needs = ["scratch-restore"]
 labels = ["human", "backups:offsite"]
-description = "Record drill duration, egress cost, and verification result, then clean up scratch files."
+description = "Record drill duration, egress cost, and verification result; clean up scratch files; optionally run workstation restic forget --prune."
