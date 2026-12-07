@@ -88,4 +88,5 @@ jobs:
             .#checks.x86_64-linux.vm-security \
             .#checks.x86_64-linux.vm-secrets \
             .#checks.x86_64-linux.vm-tailscale \
+            .#checks.x86_64-linux.vm-backup-restore \
             --print-build-logs

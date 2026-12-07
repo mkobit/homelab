@@ -3,6 +3,7 @@
 {
   imports = [
     ./storage.nix
+    ../../modules/backups.nix
     ../../modules/secrets.nix
     ../../modules/storage-zfs.nix
     ../../modules/tailscale.nix
