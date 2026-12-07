@@ -26,49 +26,54 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      nasModules = [
+        ./hosts/nas
+        ./modules/firewall.nix
+        sops-nix.nixosModules.sops
+        disko.nixosModules.disko
+      ];
     in
     {
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [
-          ./hosts/nas
-          ./modules/firewall.nix
-          sops-nix.nixosModules.sops
-          disko.nixosModules.disko
-        ];
+        modules = nasModules;
       };
 
-      checks.${system}.vm-smoke = pkgs.testers.runNixOSTest {
-        name = "nas-vm-smoke";
+      checks.${system} = {
+        vm-smoke = pkgs.testers.runNixOSTest {
+          name = "nas-vm-smoke";
 
-        nodes.nas =
-          { config, ... }:
-          {
-            imports = [
-              ./hosts/nas
-              ./modules/firewall.nix
-            ];
+          nodes.nas =
+            { config, ... }:
+            {
+              imports = nasModules;
 
-            # Verify storage options remain abstract before hardware procurement.
-            assertions = [
-              {
-                assertion = config.homelab.storage.bootDevice == null;
-                message = "homelab.storage.bootDevice must remain null before procurement";
-              }
-              {
-                assertion = config.homelab.storage.dataPoolDevices == [ ];
-                message = "homelab.storage.dataPoolDevices must remain empty before procurement";
-              }
-            ];
-          };
+              # Verify storage options remain abstract before hardware procurement.
+              assertions = [
+                {
+                  assertion = config.homelab.storage.bootDevice == null;
+                  message = "homelab.storage.bootDevice must remain null before procurement";
+                }
+                {
+                  assertion = config.homelab.storage.dataPoolDevices == [ ];
+                  message = "homelab.storage.dataPoolDevices must remain empty before procurement";
+                }
+              ];
+            };
 
-        testScript = ''
-          nas.wait_for_unit("multi-user.target")
-          nas.succeed("nft list ruleset | grep -q '41641'")
-          nas.succeed("podman --version")
-          nas.succeed("command -v zpool")
-          nas.succeed("systemctl is-enabled smartd.service")
-        '';
+          testScript = ''
+            nas.wait_for_unit("multi-user.target")
+            nas.succeed("nft list ruleset | grep -q '41641'")
+            nas.succeed("podman --version")
+            nas.succeed("command -v zpool")
+            nas.succeed("systemctl is-enabled smartd.service")
+          '';
+        };
+
+        vm-security = import ./tests/vm-security.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+        };
       };
     };
 }

@@ -1,6 +1,6 @@
 # ADR 0005: Network security verification and hardening
 
-Status: **Proposed** (`homelab-6ws.4`, awaiting human review)
+Status: **Accepted** (`homelab-6ws.4`, resolved via EGM review)
 
 ## Context and scope
 
@@ -65,6 +65,7 @@ The table below compares both options across security and operational boundaries
 - `tag:media`: Jellyfin and Navidrome (`group:family`, `tag:travel-tv`, and `autogroup:admin`, `tcp:443`).
 - `tag:media-share`: Isolated Jellyfin-only sidecar for `autogroup:shared` remote friends (`tcp:443`).
 - `tag:admin-apps`: Sonarr, Radarr, Prowlarr, and admin dashboards (`autogroup:admin` only, `tcp:443`).
+Use subpath routing or split multi-app zones into separate sidecars if an app needs root `/`, and measure `PkgWatt` in Phase 1.
 
 If the operator chooses Option B for custom domain URLs (`*.home.example`), enforce two hard conditions:
 First, run `tag:media-share` as a separate Tailscale sidecar for remote friends instead of sharing `tag:nas`.
@@ -138,7 +139,7 @@ Verify `autogroup:shared` behavior in the Tailscale Admin Console **Preview** ta
     },
 
     // 3. Household family: HTTPS only to Immich (tag:photos) and media (tag:media)
-    // Add autogroup:internet via tag:nas only if family devices should use the home exit node
+    // Exit-node access (autogroup:internet via tag:nas) is denied by default for group:family
     {
       "src": ["group:family"],
       "dst": ["tag:photos", "tag:media"],
@@ -249,6 +250,8 @@ Two NixOS defaults amplify that risk if left unconfigured:
 In `nftables`, an `accept` verdict inside one base chain only ends evaluation of that chain.
 The packet continues through every remaining base chain registered on the same hook in ascending numeric priority order until a chain issues `drop` or `reject`.
 Defining `table inet homelab-fw` with `chain forward` at priority `filter + 10` (`10`) and `policy drop` guarantees that `netavark`'s own `forward` rules (`priority 0`) cannot permit unauthorized container ingress or VPN egress.
+However, `filterForward = true` runs `nixos-fw` `forward` (`policy drop`) at `priority 0`, before `homelab-fw` (`priority 10`).
+Mirror allowed forward flows (`mediaBridgeInterfaces -> lanInterfaces`, and `tailscale0 -> lanInterfaces` when exit node is enabled) in `networking.firewall.extraForwardRules` so `nixos-fw` (`priority 0`) does not drop them before `homelab-fw` (`priority 10`).
 
 ### NixOS `networking.nftables` specification
 
@@ -257,6 +260,7 @@ Apply these rules in the NixOS host configuration using a parameterized `lanIf` 
 - **Never** add `podman0`, `podman+`, or `tailscale0` to `networking.firewall.trustedInterfaces`.
 - **Never** publish container ports without a `127.0.0.1:` bind prefix; verify with a Nix module assertion and CI check.
 - **Set `services.tailscale.useRoutingFeatures = "server"`** (or `"both"` if using another exit node) so `networking.firewall.checkReversePath` switches to `"loose"` instead of dropping asymmetric tunnel traffic.
+- **Mirror allowed forward flows in `networking.firewall.extraForwardRules`**: With `filterForward = true`, `nixos-fw` (`priority 0`) drops forward traffic by default unless `mediaBridgeInterfaces -> lanInterfaces` (and `tailscale0 -> lanInterfaces` when exit node is enabled) are mirrored there before reaching `homelab-fw` (`priority 10`).
 - **Open only UDP `41641` on the LAN interface** (`lanIf`) so household devices build direct local WireGuard tunnels on Eero without DERP WAN hairpinning.
 - **Keep `net.ipv4.conf.all.route_localnet = 0`** and drop non-`lo` packets targeting `127.0.0.0/8` or `::1` in `nftables`.
 
@@ -282,6 +286,13 @@ in
     checkReversePath = "loose";
     # Keep trustedInterfaces empty; filter tailscale0 ports explicitly below
     trustedInterfaces = [ ];
+    # Mirror allowed forward flows (mediaBridgeInterfaces -> lanInterfaces, and
+    # tailscale0 -> lanInterfaces when exit node is enabled) so nixos-fw (priority 0)
+    # does not drop them before homelab-fw (priority 10).
+    extraForwardRules = ''
+      iifname "${mediaBridgeIf}" oifname "${lanIf}" accept
+      iifname "tailscale0" oifname "${lanIf}" accept
+    '';
   };
 
   boot.kernel.sysctl = {
@@ -407,13 +418,18 @@ Two subtle implementation flaws break that assumption in rootful Podman:
 
 - Listen with qBittorrent WebUI exclusively on `127.0.0.1:8080` inside `netns@vpn` with authentication **forced on** (disable localhost auth bypass; store credentials via SOPS).
 - Bridge across the namespace boundary using a host `systemd-socket-proxyd` unit connected to a Unix domain socket (`/run/qbt-control/webui.sock`, `0660`, owned by a dedicated `qbt-ctrl` group) listening inside `netns@vpn` and forwarding to `127.0.0.1:8080`.
-- Expose the host proxy ONLY on a tiny private management bridge (`10.89.98.1:8080`) attached strictly to `sonarr` and `radarr` (never `jellyfin`, `immich`, `navidrome`, `lanIf`, or `tailscale0`).
-- Block `10.89.98.0/29` from reaching `lanIf` or other container bridges in `homelab-fw` `forward`.
+- Split `*arr` networking into two bridges so qBittorrent control stays isolated from WAN egress:
+  1. **Control bridge (`--internal`, `10.89.98.0/29`)**: Attach strictly `sonarr` and `radarr` to reach `10.89.98.1:8080` only.
+     Never attach `prowlarr`, `jellyfin`, `immich`, `navidrome`, `lanIf`, or `tailscale0` to this bridge.
+     Drop any forwarding from `10.89.98.0/29` to `lanIf` or other bridges in `homelab-fw` `forward`.
+  2. **Outbound `podman-arr` egress bridge**: Attach `sonarr`, `radarr`, and `prowlarr` for outbound WAN lookups (`tcp:443` plus encrypted `systemd-resolved` DoT DNS).
+     Drop all RFC1918, CGNAT, and link-local destinations in `homelab-fw` `forward`, and mirror allowed WAN egress in `networking.firewall.extraForwardRules`.
 - Admin UI access for qBittorrent goes strictly via `tag:admin-apps` (authenticated) or `ssh -L 8080:127.0.0.1:8080` from `autogroup:admin`.
 
-**Open decision resolution (`Prowlarr`)**:
-Run `Prowlarr` **outside** `netns@vpn` on the `podman-arr` management bridge by default, with outbound HTTPS (`tcp:443`) allowed via `homelab-fw` `forward` (excluding RFC1918 LAN) and DNS via encrypted host resolver (`systemd-resolved` DoT).
-Prowlarr performs HTTPS metadata queries only (zero P2P swarm traffic), avoids private-tracker VPN bans, and keeps `netns@vpn` minimal.
+**`Prowlarr` placement (resolved)**:
+Run `Prowlarr` **outside** `netns@vpn` on the outbound `podman-arr` egress bridge (`tcp:443` + encrypted DNS to WAN, with RFC1918 and CGNAT dropped).
+Never attach `Prowlarr` to the `--internal` `10.89.98.0/29` control bridge.
+`Prowlarr` performs HTTPS metadata queries only (zero P2P swarm traffic), avoids private-tracker VPN bans, and keeps `netns@vpn` minimal.
 Only move `Prowlarr` into `netns@vpn` (with a second Unix-socket proxy for `:9696`) if the operator uses public indexers exclusively and explicitly wants tracker HTTPS lookups hidden from the ISP.
 
 ### `BR-02` killswitch verification checklist
@@ -433,8 +449,8 @@ Run these checks in CI VM tests and after live host bring-up before enabling any
 
 ## VM security test specification (`nixosTest`)
 
-[tests/vm-security.nix](../../tests/vm-security.nix) implements a multi-node QEMU/KVM integration test skeleton using `pkgs.testers.runNixOSTest` with zero internet access (`nix flake check`-compatible).
-Note that this repository does not yet contain `flake.nix` or a local `nix` toolchain; verify and wire `tests/vm-security.nix` into `flake.nix` during OS IaC bootstrap.
+[tests/vm-security.nix](../../tests/vm-security.nix) implements a multi-node QEMU/KVM integration test using `pkgs.testers.runNixOSTest` with zero internet access (`nix flake check`-compatible).
+[flake.nix](../../flake.nix) exists and wires `tests/vm-security.nix` into `checks.x86_64-linux.vm-security`, importing [modules/firewall.nix](../../modules/firewall.nix) as the shared source of truth.
 
 The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated VLANs (`VLAN 1` for Eero LAN, `VLAN 2` for simulated WAN/ISP) and asserts five security properties:
 
@@ -444,9 +460,12 @@ The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated 
 4. **IPv6, DNS, and RFC1918 leak protection (`BR-02`)**: Generates ephemeral test WireGuard keys via `wg genkey`, verifies traffic from `netns@vpn` reaches `vpn_peer` through `wg0`, and confirms IPv6, host DNS (`127.0.0.53`), and LAN subnets are unreachable inside `netns@vpn`.
 5. **Killswitch on VPN teardown (`BR-02`)**: Stops `wg-netns.service`, confirms the dependent `qbittorrent-sim.service` stops automatically via `BindsTo=`, and verifies zero egress packets cross `eth2` (WAN) via `nft` counters.
 
-## Open decisions for human sign-off
+## Resolved decisions
 
-1. **HTTPS exposure pattern**: Confirm **Option A** (host node plus four per-zone sidecars: `tag:nas`, `tag:photos`, `tag:media`, `tag:media-share`, `tag:admin-apps`) vs **Option B** (single `tag:nas` + Caddy wildcard DNS-01 + separate `tag:media-share` sidecar).
-2. **VPN runtime**: Confirm **kernel WireGuard in `netns@vpn`** (recommended) vs **`gluetun` container** (only if your chosen VPN provider requires dynamic port-forwarding API rotation).
-3. **`Prowlarr` placement**: Confirm running `Prowlarr` outside `netns@vpn` on `podman-arr` vs inside `netns@vpn`.
-4. **Family exit-node access**: Confirm whether `group:family` phones/laptops should also receive `autogroup:internet` exit-node access via `tag:nas` when traveling.
+1. **HTTPS exposure pattern**: Adopt **Option A** (host `tag:nas` plus per-zone `tailscale serve` sidecars: `tag:photos`, `tag:media`, `tag:media-share`, `tag:admin-apps`).
+   Split multi-app zones by subpath or dedicated sidecar as needed, and measure `PkgWatt` in Phase 1.
+2. **VPN runtime**: Use **kernel WireGuard `wg0` in `netns@vpn` (Option 1)**.
+   Fall back to `gluetun` only if the chosen VPN provider requires dynamic port-forwarding API rotation.
+3. **`Prowlarr` placement**: Run **`Prowlarr` outside `netns@vpn`** on the outbound `podman-arr` egress bridge (`tcp:443` + encrypted DNS to WAN only, RFC1918 and CGNAT dropped).
+4. **Family exit-node access**: **Deny `group:family` exit-node access by default**.
+   Grant `autogroup:internet via tag:nas` initially only to `autogroup:admin` and `tag:travel-tv`.

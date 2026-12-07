@@ -1,14 +1,20 @@
-# NixOS VM security verification skeleton (BR-01 and BR-02).
-# Wire into flake.nix checks during IaC bootstrap:
-#   checks.x86_64-linux.vm-security = import ./tests/vm-security.nix { inherit pkgs; };
-{ pkgs ? import <nixpkgs> { } }:
+# NixOS VM security verification test (BR-01 and BR-02).
+{ pkgs, firewallModule ? ../modules/firewall.nix }:
 
 pkgs.testers.runNixOSTest {
   name = "homelab-network-security";
 
   nodes = {
-    nas = { config, lib, pkgs, ... }: {
+    nas = { pkgs, ... }: {
+      imports = [ firewallModule ];
+
       virtualisation.vlans = [ 1 2 ]; # eth1 = Eero LAN (VLAN 1), eth2 = WAN (VLAN 2)
+
+      homelab.firewall = {
+        lanInterfaces = [ "eth1" ];
+        wanInterfaces = [ "eth2" ];
+        vpnBridgeInterfaces = [ "podman-vpn" ];
+      };
 
       environment.systemPackages = with pkgs; [
         curl
@@ -19,59 +25,6 @@ pkgs.testers.runNixOSTest {
         socat
         wireguard-tools
       ];
-
-      networking.nftables.enable = true;
-      networking.firewall = {
-        enable = true;
-        filterForward = true;
-        allowPing = false;
-        checkReversePath = "loose";
-        trustedInterfaces = [ ];
-      };
-
-      boot.kernel.sysctl = {
-        "net.ipv4.ip_forward" = 1;
-        "net.ipv4.conf.all.route_localnet" = 0;
-        "net.ipv4.conf.eth1.route_localnet" = 0;
-        "net.ipv4.conf.eth2.route_localnet" = 0;
-      };
-
-      networking.nftables.tables.homelab-fw = {
-        family = "inet";
-        content = ''
-          chain input {
-            type filter hook input priority filter + 10; policy drop;
-
-            ct state invalid drop
-            iifname != "lo" ip daddr 127.0.0.0/8 drop
-            iifname != "lo" ip6 daddr ::1 drop
-
-            iifname "lo" accept
-            ct state { established, related } accept
-
-            # BR-01: allow only Tailscale direct WireGuard UDP on Eero LAN
-            iifname "eth1" udp dport 41641 accept
-          }
-
-          chain forward {
-            # Priority 10 executes after netavark (priority 0); policy drop overrides netavark accepts
-            type filter hook forward priority filter + 10; policy drop;
-
-            ct state invalid drop
-            iifname != "lo" ip daddr 127.0.0.0/8 drop
-            iifname != "lo" ip6 daddr ::1 drop
-
-            ct state { established, related } accept
-
-            # BR-01: block Podman/Docker PREROUTING DNAT bypasses arriving from LAN/WAN
-            iifname != { "lo", "tailscale0" } ct status dnat drop
-
-            # BR-02: drop all IPv6 and unencapsulated egress from any VPN container bridge
-            iifname "podman-vpn" meta nfproto ipv6 drop
-            iifname "podman-vpn" drop
-          }
-        '';
-      };
 
       # Persistent isolated VPN network namespace (no eth0/veth; only lo + wg0)
       systemd.services."netns@vpn" = {

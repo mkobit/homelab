@@ -1,15 +1,248 @@
-{ ... }:
+{ config, lib, ... }:
 
+let
+  cfg = config.homelab.firewall;
+
+  # Render single values directly and multi-value lists as nftables anonymous sets.
+  formatNftStringSet =
+    items:
+    if builtins.length items == 1 then
+      ''"${builtins.head items}"''
+    else
+      "{ ${lib.concatMapStringsSep ", " (item: ''"${item}"'') items} }";
+
+  formatNftRawSet =
+    items:
+    if builtins.length items == 1 then
+      builtins.head items
+    else
+      "{ ${lib.concatStringsSep ", " items} }";
+
+  joinRuleBlocks =
+    blocks:
+    lib.concatStringsSep "\n\n" (
+      map (lib.removeSuffix "\n") (lib.filter (block: block != "") blocks)
+    );
+
+  privateIpv4Cidrs = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8";
+  privateIpv6Cidrs = "fc00::/7, fe80::/10, ::1/128";
+
+  lanMatch = formatNftStringSet cfg.lanInterfaces;
+  wanMatch = formatNftStringSet cfg.wanInterfaces;
+  mediaMatch = formatNftStringSet cfg.mediaBridgeInterfaces;
+  vpnBridgeMatch = formatNftStringSet cfg.vpnBridgeInterfaces;
+  vpnEgressInterfaces = if cfg.wanInterfaces != [ ] then cfg.wanInterfaces else cfg.lanInterfaces;
+  vpnEgressMatch = formatNftStringSet vpnEgressInterfaces;
+  vpnEndpointIpMatch = formatNftRawSet cfg.vpnEndpointIps;
+  dnatAllowedInIfs = formatNftStringSet (lib.unique [ "lo" cfg.tailscaleInterface ]);
+
+  # Keep nixos-fw (priority 0) and homelab-fw (priority 10) aligned on allowed forward egress
+  # while rejecting PREROUTING DNAT bypasses and RFC1918/CGNAT/link-local lateral movement.
+  mkGuardedForwardAccept =
+    srcMatch: dstMatch:
+    ''
+      iifname ${srcMatch} oifname ${dstMatch} ct status dnat drop
+      iifname ${srcMatch} oifname ${dstMatch} ip daddr { ${privateIpv4Cidrs} } drop
+      iifname ${srcMatch} oifname ${dstMatch} ip6 daddr { ${privateIpv6Cidrs} } drop
+      iifname ${srcMatch} oifname ${dstMatch} accept
+    '';
+
+  mediaForwardRules = lib.optionalString (
+    cfg.mediaBridgeInterfaces != [ ] && cfg.lanInterfaces != [ ]
+  ) (mkGuardedForwardAccept mediaMatch lanMatch);
+
+  exitNodeForwardRules = lib.optionalString (
+    cfg.enableExitNodeForward && cfg.lanInterfaces != [ ]
+  ) (mkGuardedForwardAccept ''"${cfg.tailscaleInterface}"'' lanMatch);
+
+  vpnEndpointForwardRules = lib.optionalString (
+    cfg.vpnBridgeInterfaces != [ ] && cfg.vpnEndpointIps != [ ] && vpnEgressInterfaces != [ ]
+  ) ''
+    iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ct status dnat drop
+    iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ip daddr ${vpnEndpointIpMatch} udp dport ${toString cfg.vpnEndpointPort} accept
+  '';
+
+  tailscaleInputRules = lib.optionalString cfg.allowTailscaleIngress ''
+    iifname "${cfg.tailscaleInterface}" tcp dport { 22, 443 } accept
+    iifname "${cfg.tailscaleInterface}" meta l4proto { icmp, ipv6-icmp } accept
+  '';
+
+  lanUdp41641Rule =
+    if cfg.lanInterfaces != [ ] then
+      ''iifname ${lanMatch} udp dport 41641 accept''
+    else if cfg.wanInterfaces != [ ] then
+      ''iifname != ${wanMatch} udp dport 41641 accept''
+    else
+      ''udp dport 41641 accept'';
+
+  inputRuleBlocks = [
+    ''
+      ct state invalid drop
+      iifname != "lo" ip daddr 127.0.0.0/8 drop
+      iifname != "lo" ip6 daddr ::1 drop
+
+      iifname "lo" accept
+      ct state { established, related } accept
+
+      # BR-01: allow only Tailscale direct WireGuard UDP on LAN interfaces
+      ${lanUdp41641Rule}
+    ''
+    (lib.optionalString cfg.allowTailscaleIngress (
+      "# BR-01: allow only explicit host ports on Tailscale overlay, never full trust\n"
+      + lib.removeSuffix "\n" tailscaleInputRules
+    ))
+    (lib.optionalString (cfg.lanInterfaces != [ ]) ''
+      # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN interfaces
+      iifname ${lanMatch} ip6 saddr fe80::/10 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+      iifname ${lanMatch} ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+    '')
+  ];
+
+  forwardRuleBlocks = [
+    ''
+      ct state invalid drop
+      iifname != "lo" ip daddr 127.0.0.0/8 drop
+      iifname != "lo" ip6 daddr ::1 drop
+
+      ct state { established, related } accept
+
+      # BR-01: block Podman/Docker PREROUTING DNAT bypasses arriving from LAN/WAN
+      iifname != ${dnatAllowedInIfs} ct status dnat drop
+    ''
+    (lib.optionalString (exitNodeForwardRules != "") (
+      "# BR-01: allow Tailscale exit node egress while blocking RFC1918/CGNAT/link-local\n"
+      + lib.removeSuffix "\n" exitNodeForwardRules
+    ))
+    (lib.optionalString (mediaForwardRules != "") (
+      "# Non-VPN media bridge: allow internet metadata/updates while blocking LAN lateral scans\n"
+      + lib.removeSuffix "\n" mediaForwardRules
+    ))
+    (lib.optionalString (cfg.vpnBridgeInterfaces != [ ]) (
+      lib.concatStringsSep "\n" (
+        lib.filter (line: line != "") [
+          "# BR-02: drop all IPv6 and unencapsulated egress from any VPN container bridge"
+          "iifname ${vpnBridgeMatch} meta nfproto ipv6 drop"
+          (lib.removeSuffix "\n" vpnEndpointForwardRules)
+          "iifname ${vpnBridgeMatch} drop"
+        ]
+      )
+    ))
+  ];
+in
 {
-  # Zero public ingress (BR-01): use nftables and drop all unsolicited ingress by default.
-  # Containers must bind to 127.0.0.1 (never 0.0.0.0) so rootful netavark PREROUTING DNAT
-  # rules cannot bypass the host INPUT chain.
-  networking.nftables.enable = true;
+  options.homelab.firewall = {
+    lanInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "LAN interface names permitted to receive Tailscale direct UDP 41641.";
+    };
 
-  networking.firewall = {
-    enable = true;
-    allowedTCPPorts = [ ];
-    # Allow Tailscale direct UDP connections on 41641 to avoid WAN hairpinning on the LAN.
-    allowedUDPPorts = [ 41641 ];
+    wanInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "WAN interface names hardened against route_localnet and unsolicited ingress.";
+    };
+
+    mediaBridgeInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Non-VPN media container bridge interfaces allowed internet egress without LAN lateral access.";
+    };
+
+    vpnBridgeInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "podman-vpn" ];
+      description = "VPN container bridge interfaces blocked from IPv6 and unencapsulated egress.";
+    };
+
+    tailscaleInterface = lib.mkOption {
+      type = lib.types.str;
+      default = "tailscale0";
+      description = "Tailscale overlay network interface name.";
+    };
+
+    allowTailscaleIngress = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Allow explicit SSH, HTTPS, and ICMP ingress on the Tailscale interface.";
+    };
+
+    enableExitNodeForward = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Allow Tailscale exit node forwarding toward LAN interfaces while blocking private ranges.";
+    };
+
+    vpnEndpointIps = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Explicit VPN endpoint IPv4 addresses permitted from VPN bridge interfaces.";
+    };
+
+    vpnEndpointPort = lib.mkOption {
+      type = lib.types.port;
+      default = 51820;
+      description = "UDP destination port permitted for explicit VPN endpoint addresses.";
+    };
+  };
+
+  config = {
+    # Zero public ingress (BR-01): use nftables and drop all unsolicited ingress and forward traffic.
+    # Containers must bind to 127.0.0.1 (never 0.0.0.0) so rootful netavark PREROUTING DNAT
+    # rules cannot bypass the host INPUT chain.
+    networking.nftables.enable = true;
+
+    networking.firewall = {
+      enable = true;
+      filterForward = true;
+      allowPing = false;
+      checkReversePath = "loose";
+      trustedInterfaces = [ ];
+      allowedTCPPorts = [ ];
+      # Allow Tailscale direct UDP connections on 41641; restrict to lanInterfaces once configured.
+      allowedUDPPorts = if cfg.lanInterfaces == [ ] then [ 41641 ] else [ ];
+      interfaces =
+        if cfg.lanInterfaces == [ ] then
+          { }
+        else
+          lib.genAttrs cfg.lanInterfaces (_: {
+            allowedUDPPorts = [ 41641 ];
+          });
+      extraInputRules = tailscaleInputRules;
+      extraForwardRules = joinRuleBlocks [
+        mediaForwardRules
+        exitNodeForwardRules
+        vpnEndpointForwardRules
+      ];
+    };
+
+    boot.kernel.sysctl =
+      {
+        "net.ipv4.ip_forward" = 1;
+        "net.ipv4.conf.all.route_localnet" = 0;
+      }
+      // builtins.listToAttrs (
+        map (iface: lib.nameValuePair "net.ipv4.conf.${iface}.route_localnet" 0) (
+          lib.unique (cfg.lanInterfaces ++ cfg.wanInterfaces)
+        )
+      );
+
+    networking.nftables.tables.homelab-fw = {
+      family = "inet";
+      content = ''
+        chain input {
+          type filter hook input priority filter + 10; policy drop;
+
+        ${joinRuleBlocks inputRuleBlocks}
+        }
+
+        chain forward {
+          # Priority 10 executes after netavark (priority 0); policy drop overrides netavark accepts
+          type filter hook forward priority filter + 10; policy drop;
+
+        ${joinRuleBlocks forwardRuleBlocks}
+        }
+      '';
+    };
   };
 }
