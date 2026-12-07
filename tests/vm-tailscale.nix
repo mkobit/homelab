@@ -43,7 +43,7 @@ pkgs.testers.runNixOSTest {
     nas.succeed("systemctl is-enabled tailscaled.service")
     nas.succeed("systemctl is-enabled tailscale-key-expiry-check.timer")
     rpfilter_rules = nas.succeed("nft list chain inet nixos-fw rpfilter")
-    assert "fib saddr . mark oif" in rpfilter_rules, f"Missing loose rpfilter rule: {rpfilter_rules}"
+    assert "fib saddr . mark check exists accept" in rpfilter_rules, f"Missing loose rpfilter rule: {rpfilter_rules}"
     assert "fib saddr . mark . iif" not in rpfilter_rules, f"Unexpected strict rpfilter rule: {rpfilter_rules}"
 
     # Validate SEC-04 key-expiry check logic against mock tailscale status --json payloads.
