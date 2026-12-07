@@ -1,0 +1,452 @@
+# ADR 0005: Network security verification and hardening
+
+Status: **Proposed** (`homelab-6ws.4`, awaiting human review)
+
+## Context and scope
+
+[ADR 0003](0003-networking-and-access.md) sets the network architecture for Tailscale remote access (`BR-01`) and torrent VPN isolation (`BR-02`).
+This document records an Elephant-Goldfish Model (EGM) security review from two perspectives: Hostile Design Critic and Implementation Readiness.
+It verifies the controls in ADR 0003, closes concrete bypass and leak gaps, and supplies copy-ready policies, firewall rules, and VM tests.
+
+## Security audit findings summary
+
+The table below lists the six critical or high-severity gaps found in ADR 0003 and their required mitigations.
+
+| ID | Rule | Severity | Finding | Required mitigation |
+| :--- | :--- | :--- | :--- | :--- |
+| `SEC-01` | `BR-01` | Critical | Single `tag:nas` + Caddy exposes all virtual hosts on `:443` to `autogroup:shared` friends. | Isolate remote friend access on a dedicated `tag:media-share` Tailscale node or per-zone sidecars. |
+| `SEC-02` | `BR-01` | Critical | NixOS `networking.firewall.filterForward` defaults to `false`, allowing `PREROUTING` DNAT bypass. | Enable `filterForward = true`, drop external `ct status dnat`, and ban `0.0.0.0` bindings in CI. |
+| `SEC-03` | `BR-01` | High | Allowing `tailscale0` in `trustedInterfaces` or as an exit node permits LAN RFC1918 pivoting. | Drop RFC1918, CGNAT, and link-local egress from `tailscale0` to LAN in `nftables` `forward`. |
+| `SEC-04` | `BR-01` | Medium | Tailscale policy HuJSON has no `keyExpiryDisabled` key; re-tagged nodes keep 180-day expiry. | Enroll tagged nodes with pre-tagged auth keys and monitor key expiry in health checks. |
+| `SEC-05` | `BR-02` | Critical | Podman uses `aardvark-dns` on bridge gateways, not `127.0.0.11`, risking ISP DNS leaks. | Disable bridge DNS on VPN networks or move `wg0` into `netns@vpn` with explicit `/etc/netns/vpn/resolv.conf`. |
+| `SEC-06` | `BR-02` | Critical | `dependsOn` starts containers before VPN readiness, and `127.0.0.1` differs across netns boundaries. | Couple lifecycle with `BindsTo=` + readiness gates and bridge `*arr` via a restricted proxy or `/30` management subnet. |
+
+## Tailscale ACLs and HTTPS exposure (`BR-01`)
+
+### Trust boundaries and policy gaps
+
+Tailscale policies enforce zero-trust identity boundaries only when node identities match trust zones.
+ADR 0003 assumes one `tag:nas` node can safely serve `autogroup:admin`, `group:family`, `tag:travel-tv`, and `autogroup:shared` friends.
+That single-node assumption fails under hostile review because Tailscale grants filter IP addresses and TCP ports, not HTTP `Host` headers.
+
+1. **Node sharing blast radius (`autogroup:shared`)**: Sharing `tag:nas` lets an external friend connect to `<nas-ip>:443` with any forged `Host` header.
+   Any admin app or Immich virtual host on that `:443` socket becomes reachable unless application middleware blocks it.
+   Dedicated node isolation eliminates that failure mode by placing friend-shared media on a separate `tag:media-share` node.
+2. **Legacy `acls` vs modern `grants`**: ADR 0003 does not specify the policy schema.
+   Use modern `grants` with explicit `src`, `dst`, `ip`, and `via` fields because legacy `acls` cannot constrain exit-node paths with `via`.
+3. **Tag ownership privilege escalation (`tagOwners`)**: Restrict `tagOwners` for every infrastructure tag exclusively to `["autogroup:admin"]`.
+   Never include `group:family` or individual non-admin accounts in `tagOwners`, or a compromised phone could claim `tag:nas`.
+   Remember that tagged devices lose user ownership (`autogroup:self`) and cannot initiate connections to external shared-in nodes.
+4. **Travel TV compromise (`tag:travel-tv`)**: Treat the travel Google TV box on hotel Wi-Fi as an untrusted endpoint.
+   Grant `tag:travel-tv` access only to `tag:media` on `tcp:443` and optional exit-node internet via `tag:nas`.
+   Never grant `tag:travel-tv` access to `tag:photos`, `tag:admin-apps`, `tag:nas` SSH, or `group:family` client devices.
+5. **Key expiry enforcement**: Tailscale policy HuJSON does not control node key expiry.
+   Authenticate `tag:nas`, service sidecars, and `tag:travel-tv` initially with pre-tagged auth keys so key expiry defaults to disabled.
+   Confirm `Key expiry: Disabled` in the Tailscale Admin Console and alert if `tailscale status --json` reports any finite `KeyExpiry`.
+
+### HTTPS exposure decision matrix
+
+ADR 0003 left two HTTPS options open: per-service Tailscale sidecars versus a single `tag:nas` node with Caddy and wildcard DNS-01.
+The table below compares both options across security and operational boundaries.
+
+| Security or operational property | Option A: Per-zone Tailscale sidecars (`tailscale serve`) | Option B: Single `tag:nas` + Caddy + wildcard DNS-01 |
+| :--- | :--- | :--- |
+| Node sharing isolation | Strong; share only `tag:media-share` with friends. | Weak; `:443` exposes all Caddy virtual hosts unless split by port or external sidecar. |
+| Admin vs family isolation | Enforced at Tailscale `grants` layer (`tag:admin-apps` vs `tag:photos`). | Enforced only by Caddy host routing unless admin binds a separate port (`tcp:8443`). |
+| External secrets and DNS footprint | Zero domain cost, zero DNS API token in SOPS, zero public DNS records. | Requires ~$10/yr domain, DNS-01 API token in SOPS, and public `100.x.x.x` wildcard records. |
+| Native app TLS UX | Automatic trusted `*.ts.net` certs for Jellyfin, Immich, and web browsers. | Custom domain `*.home.example` certs; cleaner URLs if domain ownership is already wanted. |
+| Memory and node overhead | ~25–35 MB RAM per sidecar (~4 zone nodes = ~100–140 MB of 32 GB RAM). | ~30 MB total for one `tailscaled` plus Caddy (~25 MB). |
+| Tailscale identity headers | `tailscale serve` strips spoofed headers and injects `Tailscale-User-Login`. | Requires `caddy-tailscale` or Tailscale local-socket WhoIs middleware to trust headers. |
+
+**Recommendation**: Adopt **Option A (one host node plus four per-zone Tailscale sidecars using `tailscale serve`)** as the default architecture:
+
+- `tag:nas`: Host SSH (`autogroup:admin` only) and optional exit node (`--advertise-exit-node`, no `--advertise-routes`).
+- `tag:photos`: Immich (`group:family` and `autogroup:admin`, `tcp:443`).
+- `tag:media`: Jellyfin and Navidrome (`group:family`, `tag:travel-tv`, and `autogroup:admin`, `tcp:443`).
+- `tag:media-share`: Isolated Jellyfin-only sidecar for `autogroup:shared` remote friends (`tcp:443`).
+- `tag:admin-apps`: Sonarr, Radarr, Prowlarr, and admin dashboards (`autogroup:admin` only, `tcp:443`).
+
+If the operator chooses Option B for custom domain URLs (`*.home.example`), enforce two hard conditions:
+First, run `tag:media-share` as a separate Tailscale sidecar for remote friends instead of sharing `tag:nas`.
+Second, serve `tag:admin-apps` (or Caddy port `:8443`) separately from `:443` so `group:family` grants cannot reach `*arr` or qBittorrent APIs.
+
+### SSH access and host `sshd` controls
+
+Tailscale SSH (`tailscale up --ssh`) and OpenSSH (`sshd`) cannot both own `tailscale0:22` without operational conflicts.
+Compare the two models before enabling SSH in NixOS:
+
+- **Tailscale SSH (`"action": "check"`, `checkPeriod: "12h"`)**: Eliminates static SSH user keys and forces interactive IdP re-authentication every 12 hours.
+  Restrict `"ssh"` rules strictly to `autogroup:admin` targeting `tag:nas` as `autogroup:nonroot` (never direct `root` login).
+  Keep host `sshd` disabled on `eth0` and bound to `127.0.0.1` or physical console only, while retaining `/etc/ssh/ssh_host_ed25519_key` for `sops-nix` ([ADR 0002](0002-secrets-and-custody.md)).
+- **OpenSSH on `tailscale0:22` with YubiKey FIDO2 (`ed25519-sk`)**: Removes Tailscale's control plane from SSH user authentication.
+  Configure `PasswordAuthentication = false`, `KbdInteractiveAuthentication = false`, `PermitRootLogin = "no"`, and `AllowUsers` for the operator account.
+
+**Recommendation**: Start with **Tailscale SSH in `"check"` mode** (`autogroup:nonroot` + `sudo`) for Day-1 bring-up, and migrate to `tailscale0` OpenSSH with YubiKey `ed25519-sk` once hardware tokens arrive in Phase 3.
+Never allow SSH over the Eero LAN interface (`eth0` / `lanIf`) in production; use local console access for Tailscale outages.
+
+### Tailscale policy template (HuJSON)
+
+Save this policy in the Tailscale Admin Console (or GitOps CI sync) and replace the placeholder emails before applying.
+Note that `"tests"` and `"sshTests"` use concrete member identities because the Tailscale validator rejects broad autogroups inside `sshTests[].src`.
+Verify `autogroup:shared` behavior in the Tailscale Admin Console **Preview** tab whenever modifying grants.
+
+```jsonc
+{
+  // Household member groups (replace with real Tailscale account emails)
+  "groups": {
+    "group:family": [
+      "family@example.com"
+    ]
+  },
+
+  // Only admins can assign or rotate infrastructure tags
+  "tagOwners": {
+    "tag:nas": ["autogroup:admin"],
+    "tag:photos": ["autogroup:admin"],
+    "tag:media": ["autogroup:admin"],
+    "tag:media-share": ["autogroup:admin"],
+    "tag:admin-apps": ["autogroup:admin"],
+    "tag:travel-tv": ["autogroup:admin"]
+  },
+
+  // Allow tag:nas to serve as an exit node without manual console approval
+  "autoApprovers": {
+    "exitNode": ["tag:nas"]
+  },
+
+  // Deny-by-default network grants
+  "grants": [
+    // 1. Admins: full access to NAS and all service nodes
+    {
+      "src": ["autogroup:admin"],
+      "dst": [
+        "tag:nas",
+        "tag:photos",
+        "tag:media",
+        "tag:media-share",
+        "tag:admin-apps"
+      ],
+      "ip": ["*"]
+    },
+
+    // 2. Admins and travel TV: internet exit-node access only via tag:nas
+    {
+      "src": ["autogroup:admin", "tag:travel-tv"],
+      "dst": ["autogroup:internet"],
+      "via": ["tag:nas"],
+      "ip": ["*"]
+    },
+
+    // 3. Household family: HTTPS only to Immich (tag:photos) and media (tag:media)
+    // Add autogroup:internet via tag:nas only if family devices should use the home exit node
+    {
+      "src": ["group:family"],
+      "dst": ["tag:photos", "tag:media"],
+      "ip": ["tcp:443"]
+    },
+
+    // 4. Travel TV: HTTPS only to media (never Immich, admin apps, or SSH)
+    {
+      "src": ["tag:travel-tv"],
+      "dst": ["tag:media"],
+      "ip": ["tcp:443"]
+    },
+
+    // 5. Remote friends (Node Sharing): HTTPS only to isolated Jellyfin share node
+    {
+      "src": ["autogroup:shared"],
+      "dst": ["tag:media-share"],
+      "ip": ["tcp:443"]
+    }
+  ],
+
+  // Tailscale SSH: admins only, non-root login, interactive re-auth every 12h
+  // autogroup:shared cannot appear in ssh rules and is denied by default
+  "ssh": [
+    {
+      "action": "check",
+      "checkPeriod": "12h",
+      "src": ["autogroup:admin"],
+      "dst": ["tag:nas"],
+      "users": ["autogroup:nonroot"]
+    }
+  ],
+
+  // Automated policy assertions evaluated on every policy save
+  "tests": [
+    {
+      "src": "owner@example.com",
+      "accept": [
+        "tag:nas:22",
+        "tag:photos:443",
+        "tag:media:443",
+        "tag:admin-apps:443"
+      ]
+    },
+    {
+      "src": "family@example.com",
+      "proto": "tcp",
+      "accept": [
+        "tag:photos:443",
+        "tag:media:443"
+      ],
+      "deny": [
+        "tag:nas:22",
+        "tag:nas:443",
+        "tag:admin-apps:443",
+        "tag:admin-apps:8989",
+        "tag:media-share:443"
+      ]
+    },
+    {
+      "src": "tag:travel-tv",
+      "proto": "tcp",
+      "accept": [
+        "tag:media:443"
+      ],
+      "deny": [
+        "tag:photos:443",
+        "tag:nas:22",
+        "tag:admin-apps:443",
+        "tag:media-share:443"
+      ]
+    }
+  ],
+
+  "sshTests": [
+    {
+      "src": "owner@example.com",
+      "dst": ["tag:nas"],
+      "check": ["autogroup:nonroot"],
+      "deny": ["root"]
+    },
+    {
+      "src": "family@example.com",
+      "dst": ["tag:nas"],
+      "deny": ["autogroup:nonroot", "root"]
+    }
+  ]
+}
+```
+
+## Host `nftables` and Podman `PREROUTING` defenses (`BR-01`)
+
+### Why container DNAT bypasses host input chains
+
+Rootful Podman (`netavark`) inserts `PREROUTING` destination NAT (`dnat`) rules when a container publishes a port on `0.0.0.0`.
+In Netfilter, `PREROUTING` runs before the kernel routing decision.
+Once `dnat` rewrites the destination IP from the host LAN address to a container bridge IP (`10.88.0.x`), the kernel routes the packet through the `forward` hook instead of `input`.
+All host `input` protections in `table inet nixos-fw` are skipped.
+
+Two NixOS defaults amplify that risk if left unconfigured:
+
+1. **`networking.firewall.filterForward` defaults to `false`**: Without `filterForward = true` or a separate `forward` base chain with `policy drop`, forwarded packets traverse `table inet netavark` (`accept`) directly into containers.
+2. **`route_localnet` exposure**: Publishing `-p 127.0.0.1:PORT:PORT` relies on `route_localnet` on the container bridge.
+   If `net.ipv4.conf.all.route_localnet=1` or `eth0.route_localnet=1` is ever set, LAN attackers can route packets targeting `127.0.0.0/8` into localhost listeners.
+
+### How multiple `nftables` `forward` chains enforce defense in depth
+
+In `nftables`, an `accept` verdict inside one base chain only ends evaluation of that chain.
+The packet continues through every remaining base chain registered on the same hook in ascending numeric priority order until a chain issues `drop` or `reject`.
+Defining `table inet homelab-fw` with `chain forward` at priority `filter + 10` (`10`) and `policy drop` guarantees that `netavark`'s own `forward` rules (`priority 0`) cannot permit unauthorized container ingress or VPN egress.
+
+### NixOS `networking.nftables` specification
+
+Apply these rules in the NixOS host configuration using a parameterized `lanIf` option so hardware NIC names are not hardcoded before procurement:
+
+- **Never** add `podman0`, `podman+`, or `tailscale0` to `networking.firewall.trustedInterfaces`.
+- **Never** publish container ports without a `127.0.0.1:` bind prefix; verify with a Nix module assertion and CI check.
+- **Set `services.tailscale.useRoutingFeatures = "server"`** (or `"both"` if using another exit node) so `networking.firewall.checkReversePath` switches to `"loose"` instead of dropping asymmetric tunnel traffic.
+- **Open only UDP `41641` on the LAN interface** (`lanIf`) so household devices build direct local WireGuard tunnels on Eero without DERP WAN hairpinning.
+- **Keep `net.ipv4.conf.all.route_localnet = 0`** and drop non-`lo` packets targeting `127.0.0.0/8` or `::1` in `nftables`.
+
+```nix
+{ config, lib, pkgs, ... }:
+
+let
+  # Parameterize after hardware bring-up; never hardcode NIC names across modules
+  lanIf = "eth0";
+  mediaBridgeIf = "podman-media";
+  vpnBridgeIf = "podman-vpn";
+  # Only populate if using gluetun on a bridge instead of init_net kernel wg0
+  vpnEndpointIps = [ /* e.g. 198.51.100.10 */ ];
+  vpnEndpointPort = 51820;
+in
+{
+  networking.nftables.enable = true;
+
+  networking.firewall = {
+    enable = true;
+    filterForward = true;
+    allowPing = false;
+    checkReversePath = "loose";
+    # Keep trustedInterfaces empty; filter tailscale0 ports explicitly below
+    trustedInterfaces = [ ];
+  };
+
+  boot.kernel.sysctl = {
+    "net.ipv4.ip_forward" = 1;
+    "net.ipv4.conf.all.route_localnet" = 0;
+    "net.ipv4.conf.${lanIf}.route_localnet" = 0;
+  };
+
+  networking.nftables.tables.homelab-fw = {
+    family = "inet";
+    content = ''
+      chain input {
+        type filter hook input priority filter + 10; policy drop;
+
+        ct state invalid drop
+        iifname != "lo" ip daddr 127.0.0.0/8 drop
+        iifname != "lo" ip6 daddr ::1 drop
+
+        iifname "lo" accept
+        ct state { established, related } accept
+
+        # Eero LAN: allow direct Tailscale UDP peer tunnels only (BR-01)
+        iifname "${lanIf}" udp dport 41641 accept
+
+        # Tailscale overlay: allow only explicit host ports, never full trust
+        iifname "tailscale0" tcp dport { 22, 443 } accept
+        iifname "tailscale0" meta l4proto { icmp, ipv6-icmp } accept
+
+        # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN if IPv6 is enabled
+        iifname "${lanIf}" ip6 saddr fe80::/10 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
+        iifname "${lanIf}" ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+
+        # Allow container bridge DNS/NTP only if host resolver is explicitly shared with non-VPN apps
+        # Keep management access isolated on dedicated bridge or unix socket
+      }
+
+      chain forward {
+        # Runs after netavark (priority 0); policy drop overrides netavark accepts
+        type filter hook forward priority filter + 10; policy drop;
+
+        ct state invalid drop
+        iifname != "lo" ip daddr 127.0.0.0/8 drop
+        iifname != "lo" ip6 daddr ::1 drop
+
+        ct state { established, related } accept
+
+        # BR-01: Block ALL PREROUTING DNAT packets arriving from LAN or WAN
+        iifname != { "lo", "tailscale0" } ct status dnat drop
+
+        # BR-01: Tailscale exit node (tailscale0 -> WAN) must NEVER reach LAN RFC1918/CGNAT
+        iifname "tailscale0" oifname "${lanIf}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8 } drop
+        iifname "tailscale0" oifname "${lanIf}" ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop
+        iifname "tailscale0" oifname "${lanIf}" accept
+
+        # Non-VPN media bridge: allow internet metadata/updates, block LAN lateral scans
+        iifname "${mediaBridgeIf}" oifname "${lanIf}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } drop
+        iifname "${mediaBridgeIf}" oifname "${lanIf}" ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop
+        iifname "${mediaBridgeIf}" oifname "${lanIf}" accept
+
+        # BR-02: Drop all IPv6 and all arbitrary egress from VPN bridge subnet
+        # (If using init_net kernel wg0 -> netns@vpn, no VPN bridge exists and everything here drops)
+        iifname "${vpnBridgeIf}" meta nfproto ipv6 drop
+        ${lib.optionalString (vpnEndpointIps != [ ]) ''
+          iifname "${vpnBridgeIf}" oifname "${lanIf}" ip daddr { ${lib.concatStringsSep ", " vpnEndpointIps} } udp dport ${toString vpnEndpointPort} accept
+        ''}
+        iifname "${vpnBridgeIf}" drop
+      }
+    '';
+  };
+}
+```
+
+## Torrent VPN isolation and killswitch (`BR-02`)
+
+### `gluetun` container vs kernel WireGuard `netns`
+
+ADR 0003 allows either a `gluetun` container (`network_mode: service:gluetun`) or a NixOS kernel network namespace (`NetworkNamespacePath=`).
+Hostile comparison reveals major differences in failure modes:
+
+| Criterion | Option 1: Kernel WireGuard `wg0` in `netns@vpn` (recommended) | Option 2: `gluetun` OCI container on `podman-vpn` |
+| :--- | :--- | :--- |
+| Host bridge exposure inside namespace | Zero `eth0` or `veth` exists inside `netns/vpn`; UDP socket lives in `init_net`. | `eth0` exists inside container netns and routes to `podman-vpn` bridge. |
+| Restart race surface | `netns@vpn` stays empty of physical routes; `BindsTo=wg-netns.service` stops torrent client immediately. | Container restart recreates netns ID; `dependsOn` alone misses healthcheck readiness and leaves stale netns risk. |
+| Host `nftables` enforcement | Zero bridge egress needed in `forward`; WireGuard UDP exits directly from `init_net`. | Requires pinning provider endpoint IPs in `nftables` `forward` to block UDP/51820 spoofing. |
+| Provider port-forwarding API | Static WireGuard config only; no built-in Proton/PIA dynamic port rotation script. | Built-in provider API support for dynamic forwarded port updates. |
+| CPU and idle power draw | Kernel WireGuard fast path (~minimal CPU/RAM overhead). | Extra Go container + internal firewall/DNS daemon overhead. |
+
+**Recommendation**: Use **Option 1 (NixOS kernel WireGuard in `netns@vpn`)** unless the chosen VPN provider requires `gluetun`'s dynamic port-forwarding daemon.
+
+### Defense-in-depth against IPv6, DNS, and restart leaks
+
+Every VPN implementation must close four specific leak paths:
+
+1. **IPv6 SLAAC and Router Advertisement (RA) leaks**:
+   - In `netns@vpn`, disable IPv6 before bringing up `wg0` (`net.ipv6.conf.all.disable_ipv6=1`, `net.ipv6.conf.default.disable_ipv6=1`, `net.ipv6.conf.all.accept_ra=0`, `net.ipv6.conf.default.accept_ra=0`).
+   - In Podman, create `podman-vpn` with `ipv6_enabled = false`, pass `--sysctl net.ipv6.conf.all.disable_ipv6=1`, and set `IPV6=off` in `gluetun`.
+   - Enforce `meta nfproto ipv6 drop` inside `netns@vpn` (`nftables` inside the namespace) and on `vpnBridgeIf` in host `nftables` `forward`.
+2. **DNS leaks (`127.0.0.11` vs Podman `aardvark-dns` vs `systemd-resolved`)**:
+   - Podman does **not** use Docker's `127.0.0.11`.
+   - With `dns_enabled = true`, Podman runs `aardvark-dns` on the bridge gateway IP (`10.89.99.1:53`) and forwards queries to the host's ISP/Eero resolver.
+   - With `dns_enabled = false`, Podman copies host `/etc/resolv.conf` (`127.0.0.53` or Eero `192.168.4.1`), failing or leaking on `DNS_KEEP_NAMESERVER`.
+   - **Required fix**: Disable `dns_enabled` on the VPN bridge, write `/etc/netns/vpn/resolv.conf` containing **only** the VPN provider's tunnel-internal resolver (for example `nameserver 10.64.0.1`), and bind-mount `/etc/netns/vpn/resolv.conf:/etc/resolv.conf:ro` into the torrent container.
+   - If using `gluetun`, set `DOT=on`, `DNS_KEEP_NAMESERVER=off`, and bind container `/etc/resolv.conf` to `127.0.0.1`.
+3. **Namespace firewall killswitch (belt-and-suspenders)**:
+   - Load an `nftables` table inside `netns@vpn` during `netns@vpn.service` startup **before** `wg0` or qBittorrent starts:
+     `chain output { type filter hook output priority 0; policy drop; oifname "lo" accept; oifname "wg0" meta nfproto ipv4 accept; }`
+   - If `wg0` disappears, packets drop inside `netns@vpn` even before hitting host `forward`.
+4. **Startup and restart race mitigation (`BindsTo=` + readiness gate)**:
+   - On NixOS `oci-containers`, `dependsOn` creates `After=` and `Requires=`, which neither waits for WireGuard tunnel readiness nor stops dependents if `gluetun` restarts cleanly.
+   - Bind `podman-qbittorrent.service` with `bindsTo = [ "wg-netns.service" ]; requires = [ "wg-netns.service" ]; after = [ "wg-netns.service" ];` (or `podman-gluetun.service` with `partOf` + `bindsTo`).
+   - Add an `ExecStartPost` check on `wg-netns.service` (or `podman-gluetun.service`) verifying `wg0` handshake or `podman healthcheck run gluetun` returns `0` before systemd marks the unit active.
+
+### Control-plane isolation for `*arr` and `Prowlarr`
+
+ADR 0003 states that `*arr` apps reach qBittorrent's WebUI API over `127.0.0.1`.
+Two subtle implementation flaws break that assumption in rootful Podman:
+
+1. **Loopback namespace mismatch**: Inside a bridged `sonarr` container, `127.0.0.1` refers to Sonarr's own loopback, not the host's `127.0.0.1` or `netns@vpn`'s `127.0.0.1`.
+2. **Localhost auth bypass**: Forwarding traffic via `127.0.0.1` makes every client appear as `127.0.0.1` to qBittorrent.
+   If qBittorrent's `Bypass authentication for clients on localhost` (`AuthSubnetWhitelist` / `LocalHostAuth`) stays enabled, any process reaching the proxy gains unauthenticated control (including post-download script execution).
+
+**Required control-plane architecture**:
+
+- Listen with qBittorrent WebUI exclusively on `127.0.0.1:8080` inside `netns@vpn` with authentication **forced on** (disable localhost auth bypass; store credentials via SOPS).
+- Bridge across the namespace boundary using a host `systemd-socket-proxyd` unit connected to a Unix domain socket (`/run/qbt-control/webui.sock`, `0660`, owned by a dedicated `qbt-ctrl` group) listening inside `netns@vpn` and forwarding to `127.0.0.1:8080`.
+- Expose the host proxy ONLY on a tiny private management bridge (`10.89.98.1:8080`) attached strictly to `sonarr` and `radarr` (never `jellyfin`, `immich`, `navidrome`, `lanIf`, or `tailscale0`).
+- Block `10.89.98.0/29` from reaching `lanIf` or other container bridges in `homelab-fw` `forward`.
+- Admin UI access for qBittorrent goes strictly via `tag:admin-apps` (authenticated) or `ssh -L 8080:127.0.0.1:8080` from `autogroup:admin`.
+
+**Open decision resolution (`Prowlarr`)**:
+Run `Prowlarr` **outside** `netns@vpn` on the `podman-arr` management bridge by default, with outbound HTTPS (`tcp:443`) allowed via `homelab-fw` `forward` (excluding RFC1918 LAN) and DNS via encrypted host resolver (`systemd-resolved` DoT).
+Prowlarr performs HTTPS metadata queries only (zero P2P swarm traffic), avoids private-tracker VPN bans, and keeps `netns@vpn` minimal.
+Only move `Prowlarr` into `netns@vpn` (with a second Unix-socket proxy for `:9696`) if the operator uses public indexers exclusively and explicitly wants tracker HTTPS lookups hidden from the ISP.
+
+### `BR-02` killswitch verification checklist
+
+Run these checks in CI VM tests and after live host bring-up before enabling any torrent downloads:
+
+- [ ] `ip netns exec vpn sysctl -n net.ipv6.conf.all.disable_ipv6` equals `1` and `accept_ra` equals `0`.
+- [ ] `ip -n vpn -6 addr` returns zero addresses (not even `fe80::` link-local).
+- [ ] `ip -n vpn link` lists only `lo` and `wg0` (or `tun0` with no non-tunnel default route).
+- [ ] `/etc/netns/vpn/resolv.conf` (and container `/etc/resolv.conf`) contains only the VPN tunnel DNS IP or `127.0.0.1` (`gluetun`), never `127.0.0.53`, `10.88.0.1`, or `192.168.x.x`.
+- [ ] `systemctl show -p BindsTo podman-qbittorrent.service` includes `wg-netns.service` (or `podman-gluetun.service`).
+- [ ] Stopping `wg-netns.service` immediately transitions `podman-qbittorrent.service` to `inactive` and drops packets inside `netns@vpn` with zero egress on `lanIf`.
+- [ ] `curl -s https://am.i.mullvad.net/json` (or equivalent IP check) inside `netns@vpn` reports the VPN exit IP and differs from the host ISP IP.
+- [ ] Host `nft list table inet homelab-fw` shows `policy drop` on `chain forward` and `iifname != { "lo", "tailscale0" } ct status dnat drop`.
+- [ ] LAN scan from another household device to `<nas-lan-ip>:8080`, `:22`, `:443`, `:8096` times out or is dropped; only UDP `41641` responds to Tailscale traffic.
+- [ ] `qbittorrent.conf` sets `WebUI\LocalHostAuth=false` and `WebUI\AuthSubnetWhitelistEnabled=false`.
+
+## VM security test specification (`nixosTest`)
+
+[tests/vm-security.nix](../../tests/vm-security.nix) implements a multi-node QEMU/KVM integration test skeleton using `pkgs.testers.runNixOSTest` with zero internet access (`nix flake check`-compatible).
+Note that this repository does not yet contain `flake.nix` or a local `nix` toolchain; verify and wire `tests/vm-security.nix` into `flake.nix` during OS IaC bootstrap.
+
+The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated VLANs (`VLAN 1` for Eero LAN, `VLAN 2` for simulated WAN/ISP) and asserts five security properties:
+
+1. **Podman `PREROUTING` bypass blocked (`BR-01`)**: Injects a simulated `netavark` `PREROUTING` `dnat` rule and permissive `netavark` `forward` chain, then asserts `lan_client` still fails to reach the DNAT-forwarded port because `homelab-fw` `forward` enforces `ct status dnat drop`.
+2. **LAN ingress lockdown (`BR-01`)**: Asserts `lan_client` cannot reach TCP `22`, `443`, or `8080` on `nas`, while UDP `41641` succeeds.
+3. **Loopback and `*arr` control-plane isolation (`BR-02`)**: Asserts `lan_client` cannot route to `127.0.0.1` or `10.89.98.0/29`, while `nas` reaches qBittorrent inside `netns@vpn` via the Unix-socket proxy.
+4. **IPv6, DNS, and RFC1918 leak protection (`BR-02`)**: Generates ephemeral test WireGuard keys via `wg genkey`, verifies traffic from `netns@vpn` reaches `vpn_peer` through `wg0`, and confirms IPv6, host DNS (`127.0.0.53`), and LAN subnets are unreachable inside `netns@vpn`.
+5. **Killswitch on VPN teardown (`BR-02`)**: Stops `wg-netns.service`, confirms the dependent `qbittorrent-sim.service` stops automatically via `BindsTo=`, and verifies zero egress packets cross `eth2` (WAN) via `nft` counters.
+
+## Open decisions for human sign-off
+
+1. **HTTPS exposure pattern**: Confirm **Option A** (host node plus four per-zone sidecars: `tag:nas`, `tag:photos`, `tag:media`, `tag:media-share`, `tag:admin-apps`) vs **Option B** (single `tag:nas` + Caddy wildcard DNS-01 + separate `tag:media-share` sidecar).
+2. **VPN runtime**: Confirm **kernel WireGuard in `netns@vpn`** (recommended) vs **`gluetun` container** (only if your chosen VPN provider requires dynamic port-forwarding API rotation).
+3. **`Prowlarr` placement**: Confirm running `Prowlarr` outside `netns@vpn` on `podman-arr` vs inside `netns@vpn`.
+4. **Family exit-node access**: Confirm whether `group:family` phones/laptops should also receive `autogroup:internet` exit-node access via `tag:nas` when traveling.
