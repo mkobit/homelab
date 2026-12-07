@@ -1,154 +1,187 @@
 # NixOS VM security verification test (BR-01 and BR-02).
-{ pkgs, firewallModule ? ../modules/firewall.nix }:
+{
+  pkgs,
+  firewallModule ? ../modules/firewall.nix,
+}:
 
 pkgs.testers.runNixOSTest {
   name = "homelab-network-security";
 
   nodes = {
-    nas = { pkgs, ... }: {
-      imports = [ firewallModule ];
+    nas =
+      { pkgs, ... }:
+      {
+        imports = [ firewallModule ];
 
-      virtualisation.vlans = [ 1 2 ]; # eth1 = Eero LAN (VLAN 1), eth2 = WAN (VLAN 2)
+        virtualisation.vlans = [
+          1
+          2
+        ]; # eth1 = Eero LAN (VLAN 1), eth2 = WAN (VLAN 2)
 
-      homelab.firewall = {
-        lanInterfaces = [ "eth1" ];
-        wanInterfaces = [ "eth2" ];
-        vpnBridgeInterfaces = [ "podman-vpn" ];
-      };
-
-      environment.systemPackages = with pkgs; [
-        curl
-        iproute2
-        jq
-        netcat
-        nftables
-        socat
-        wireguard-tools
-      ];
-
-      # Persistent isolated VPN network namespace (no eth0/veth; only lo + wg0)
-      systemd.services."netns@vpn" = {
-        description = "Isolated torrent VPN network namespace";
-        before = [ "network.target" ];
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = pkgs.writeShellScript "netns-vpn-up" ''
-            set -euo pipefail
-            mkdir -p /run/netns /etc/netns/vpn
-            if [ ! -e /run/netns/vpn ]; then
-              ${pkgs.iproute2}/bin/ip netns add vpn
-            fi
-            # Disable IPv6 and Router Advertisements inside netns/vpn before adding interfaces
-            ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.procps}/bin/sysctl -w \
-              net.ipv6.conf.all.disable_ipv6=1 \
-              net.ipv6.conf.default.disable_ipv6=1 \
-              net.ipv6.conf.all.accept_ra=0 \
-              net.ipv6.conf.default.accept_ra=0
-            ${pkgs.iproute2}/bin/ip -n vpn link set lo up
-
-            # Dedicated namespace-only DNS config (never 127.0.0.53 or LAN DNS)
-            printf "nameserver 10.200.0.1\n" > /etc/netns/vpn/resolv.conf
-
-            # Belt-and-suspenders nftables killswitch inside netns/vpn
-            ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.nftables}/bin/nft -f - <<'EOF'
-              table inet vpn-ns-killswitch {
-                chain output {
-                  type filter hook output priority 0; policy drop;
-                  oifname "lo" accept
-                  oifname "wg0" meta nfproto ipv4 accept
-                }
-              }
-            EOF
-          '';
-          ExecStop = "${pkgs.iproute2}/bin/ip netns del vpn || true";
+        homelab.firewall = {
+          lanInterfaces = [ "eth1" ];
+          wanInterfaces = [ "eth2" ];
+          vpnBridgeInterfaces = [ "podman-vpn" ];
         };
-      };
 
-      # WireGuard interface anchored in init_net, moved into netns/vpn
-      systemd.services.wg-netns = {
-        description = "WireGuard interface inside netns/vpn";
-        bindsTo = [ "netns@vpn.service" ];
-        requires = [ "netns@vpn.service" "network.target" ];
-        after = [ "netns@vpn.service" "network.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = pkgs.writeShellScript "wg-netns-up" ''
-            set -euo pipefail
-            ${pkgs.iproute2}/bin/ip link add wg0 type wireguard
-            ${pkgs.iproute2}/bin/ip link set wg0 netns vpn
-            ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.wireguard-tools}/bin/wg setconf wg0 /run/wg-vpn.conf
-            ${pkgs.iproute2}/bin/ip -n vpn addr add 10.200.0.2/24 dev wg0
-            ${pkgs.iproute2}/bin/ip -n vpn link set wg0 up
-            ${pkgs.iproute2}/bin/ip -n vpn route replace default dev wg0
-          '';
-          ExecStop = "${pkgs.iproute2}/bin/ip -n vpn link del wg0 || true";
-        };
-      };
+        environment.systemPackages = with pkgs; [
+          curl
+          iproute2
+          jq
+          netcat
+          nftables
+          socat
+          wireguard-tools
+        ];
 
-      # Simulated torrent daemon bound to wg-netns via BindsTo=
-      systemd.services.qbt-sim = {
-        description = "Simulated qBittorrent inside netns/vpn";
-        bindsTo = [ "wg-netns.service" ];
-        requires = [ "wg-netns.service" ];
-        after = [ "wg-netns.service" ];
-        serviceConfig = {
-          NetworkNamespacePath = "/run/netns/vpn";
-          BindReadOnlyPaths = [ "/etc/netns/vpn/resolv.conf:/etc/resolv.conf" ];
-          ExecStart =
-            let
-              replyScript = pkgs.writeShellScript "qbt-http-reply" ''
-                printf 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok'
+        systemd.services = {
+          # Persistent isolated VPN network namespace (no eth0/veth; only lo + wg0)
+          "netns@vpn" = {
+            description = "Isolated torrent VPN network namespace";
+            before = [ "network.target" ];
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = pkgs.writeShellScript "netns-vpn-up" ''
+                set -euo pipefail
+                mkdir -p /run/netns /etc/netns/vpn
+                if [ ! -e /run/netns/vpn ]; then
+                  ${pkgs.iproute2}/bin/ip netns add vpn
+                fi
+                # Disable IPv6 and Router Advertisements inside netns/vpn before adding interfaces
+                ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.procps}/bin/sysctl -w \
+                  net.ipv6.conf.all.disable_ipv6=1 \
+                  net.ipv6.conf.default.disable_ipv6=1 \
+                  net.ipv6.conf.all.accept_ra=0 \
+                  net.ipv6.conf.default.accept_ra=0
+                ${pkgs.iproute2}/bin/ip -n vpn link set lo up
+
+                # Dedicated namespace-only DNS config (never 127.0.0.53 or LAN DNS)
+                printf "nameserver 10.200.0.1\n" > /etc/netns/vpn/resolv.conf
+
+                # Belt-and-suspenders nftables killswitch inside netns/vpn
+                ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.nftables}/bin/nft -f - <<'EOF'
+                  table inet vpn-ns-killswitch {
+                    chain output {
+                      type filter hook output priority 0; policy drop;
+                      oifname "lo" accept
+                      oifname "wg0" meta nfproto ipv4 accept
+                    }
+                  }
+                EOF
               '';
-            in
-            pkgs.writeShellScript "qbt-sim-run" ''
-              exec ${pkgs.socat}/bin/socat \
-                TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
-                EXEC:${replyScript}
-            '';
-          Restart = "no";
+              ExecStop = "${pkgs.iproute2}/bin/ip netns del vpn || true";
+            };
+          };
+
+          # WireGuard interface anchored in init_net, moved into netns/vpn
+          wg-netns = {
+            description = "WireGuard interface inside netns/vpn";
+            bindsTo = [ "netns@vpn.service" ];
+            requires = [
+              "netns@vpn.service"
+              "network.target"
+            ];
+            after = [
+              "netns@vpn.service"
+              "network.target"
+            ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = pkgs.writeShellScript "wg-netns-up" ''
+                set -euo pipefail
+                ${pkgs.iproute2}/bin/ip link add wg0 type wireguard
+                ${pkgs.iproute2}/bin/ip link set wg0 netns vpn
+                ${pkgs.iproute2}/bin/ip netns exec vpn ${pkgs.wireguard-tools}/bin/wg setconf wg0 /run/wg-vpn.conf
+                ${pkgs.iproute2}/bin/ip -n vpn addr add 10.200.0.2/24 dev wg0
+                ${pkgs.iproute2}/bin/ip -n vpn link set wg0 up
+                ${pkgs.iproute2}/bin/ip -n vpn route replace default dev wg0
+              '';
+              ExecStop = "${pkgs.iproute2}/bin/ip -n vpn link del wg0 || true";
+            };
+          };
+
+          # Simulated torrent daemon bound to wg-netns via BindsTo=
+          qbt-sim = {
+            description = "Simulated qBittorrent inside netns/vpn";
+            bindsTo = [ "wg-netns.service" ];
+            requires = [ "wg-netns.service" ];
+            after = [ "wg-netns.service" ];
+            serviceConfig = {
+              NetworkNamespacePath = "/run/netns/vpn";
+              BindReadOnlyPaths = [ "/etc/netns/vpn/resolv.conf:/etc/resolv.conf" ];
+              ExecStart =
+                let
+                  replyScript = pkgs.writeShellScript "qbt-http-reply" ''
+                    printf 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok'
+                  '';
+                in
+                pkgs.writeShellScript "qbt-sim-run" ''
+                  exec ${pkgs.socat}/bin/socat \
+                    TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
+                    EXEC:${replyScript}
+                '';
+              Restart = "no";
+            };
+          };
+
+          # Control-plane Unix socket bridge inside netns/vpn for *arr proxy testing
+          qbt-ctrl-socket = {
+            description = "Unix socket forwarder to qbt-sim inside netns/vpn";
+            bindsTo = [ "qbt-sim.service" ];
+            requires = [ "qbt-sim.service" ];
+            after = [ "qbt-sim.service" ];
+            serviceConfig = {
+              NetworkNamespacePath = "/run/netns/vpn";
+              RuntimeDirectory = "qbt-control";
+              RuntimeDirectoryMode = "0750";
+              ExecStart = "${pkgs.socat}/bin/socat UNIX-LISTEN:/run/qbt-control/webui.sock,mode=0660,fork TCP:127.0.0.1:8080";
+            };
+          };
+
+          # Simulated Tailscale UDP 41641 socket
+          tailscale-udp-probe = {
+            description = "Simulated Tailscale UDP 41641 responder";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "network.target" ];
+            serviceConfig = {
+              ExecStart = pkgs.writeShellScript "tailscale-udp-probe-run" ''
+                exec ${pkgs.socat}/bin/socat UDP4-LISTEN:41641,reuseaddr,fork SYSTEM:'printf ok'
+              '';
+            };
+          };
         };
       };
 
-      # Control-plane Unix socket bridge inside netns/vpn for *arr proxy testing
-      systemd.services.qbt-ctrl-socket = {
-        description = "Unix socket forwarder to qbt-sim inside netns/vpn";
-        bindsTo = [ "qbt-sim.service" ];
-        requires = [ "qbt-sim.service" ];
-        after = [ "qbt-sim.service" ];
-        serviceConfig = {
-          NetworkNamespacePath = "/run/netns/vpn";
-          RuntimeDirectory = "qbt-control";
-          RuntimeDirectoryMode = "0750";
-          ExecStart = "${pkgs.socat}/bin/socat UNIX-LISTEN:/run/qbt-control/webui.sock,mode=0660,fork TCP:127.0.0.1:8080";
-        };
+    lan_client =
+      { pkgs, ... }:
+      {
+        virtualisation.vlans = [ 1 ]; # VLAN 1 = Eero LAN
+        environment.systemPackages = with pkgs; [
+          curl
+          iproute2
+          jq
+          netcat
+          socat
+        ];
       };
 
-      # Simulated Tailscale UDP 41641 socket
-      systemd.services.tailscale-udp-probe = {
-        description = "Simulated Tailscale UDP 41641 responder";
-        wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ];
-        serviceConfig = {
-          ExecStart = pkgs.writeShellScript "tailscale-udp-probe-run" ''
-            exec ${pkgs.socat}/bin/socat UDP4-LISTEN:41641,reuseaddr,fork SYSTEM:'printf ok'
-          '';
-        };
+    vpn_peer =
+      { pkgs, ... }:
+      {
+        virtualisation.vlans = [ 2 ]; # VLAN 2 = simulated ISP/WAN
+        networking.firewall.enable = false;
+        environment.systemPackages = with pkgs; [
+          iproute2
+          jq
+          netcat
+          nftables
+          socat
+          wireguard-tools
+        ];
       };
-    };
-
-    lan_client = { pkgs, ... }: {
-      virtualisation.vlans = [ 1 ]; # VLAN 1 = Eero LAN
-      environment.systemPackages = with pkgs; [ curl iproute2 jq netcat socat ];
-    };
-
-    vpn_peer = { pkgs, ... }: {
-      virtualisation.vlans = [ 2 ]; # VLAN 2 = simulated ISP/WAN
-      networking.firewall.enable = false;
-      environment.systemPackages = with pkgs; [ iproute2 jq netcat nftables socat wireguard-tools ];
-    };
   };
 
   testScript = ''

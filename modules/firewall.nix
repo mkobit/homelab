@@ -20,9 +20,7 @@ let
 
   joinRuleBlocks =
     blocks:
-    lib.concatStringsSep "\n\n" (
-      map (lib.removeSuffix "\n") (lib.filter (block: block != "") blocks)
-    );
+    lib.concatStringsSep "\n\n" (map (lib.removeSuffix "\n") (lib.filter (block: block != "") blocks));
 
   privateIpv4Cidrs = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8";
   privateIpv6Cidrs = "fc00::/7, fe80::/10, ::1/128";
@@ -34,33 +32,37 @@ let
   vpnEgressInterfaces = if cfg.wanInterfaces != [ ] then cfg.wanInterfaces else cfg.lanInterfaces;
   vpnEgressMatch = formatNftStringSet vpnEgressInterfaces;
   vpnEndpointIpMatch = formatNftRawSet cfg.vpnEndpointIps;
-  dnatAllowedInIfs = formatNftStringSet (lib.unique [ "lo" cfg.tailscaleInterface ]);
+  dnatAllowedInIfs = formatNftStringSet (
+    lib.unique [
+      "lo"
+      cfg.tailscaleInterface
+    ]
+  );
 
   # Keep nixos-fw (priority 0) and homelab-fw (priority 10) aligned on allowed forward egress
   # while rejecting PREROUTING DNAT bypasses and RFC1918/CGNAT/link-local lateral movement.
-  mkGuardedForwardAccept =
-    srcMatch: dstMatch:
-    ''
-      iifname ${srcMatch} oifname ${dstMatch} ct status dnat drop
-      iifname ${srcMatch} oifname ${dstMatch} ip daddr { ${privateIpv4Cidrs} } drop
-      iifname ${srcMatch} oifname ${dstMatch} ip6 daddr { ${privateIpv6Cidrs} } drop
-      iifname ${srcMatch} oifname ${dstMatch} accept
-    '';
+  mkGuardedForwardAccept = srcMatch: dstMatch: ''
+    iifname ${srcMatch} oifname ${dstMatch} ct status dnat drop
+    iifname ${srcMatch} oifname ${dstMatch} ip daddr { ${privateIpv4Cidrs} } drop
+    iifname ${srcMatch} oifname ${dstMatch} ip6 daddr { ${privateIpv6Cidrs} } drop
+    iifname ${srcMatch} oifname ${dstMatch} accept
+  '';
 
   mediaForwardRules = lib.optionalString (
     cfg.mediaBridgeInterfaces != [ ] && cfg.lanInterfaces != [ ]
   ) (mkGuardedForwardAccept mediaMatch lanMatch);
 
-  exitNodeForwardRules = lib.optionalString (
-    cfg.enableExitNodeForward && cfg.lanInterfaces != [ ]
-  ) (mkGuardedForwardAccept ''"${cfg.tailscaleInterface}"'' lanMatch);
+  exitNodeForwardRules = lib.optionalString (cfg.enableExitNodeForward && cfg.lanInterfaces != [ ]) (
+    mkGuardedForwardAccept ''"${cfg.tailscaleInterface}"'' lanMatch
+  );
 
-  vpnEndpointForwardRules = lib.optionalString (
-    cfg.vpnBridgeInterfaces != [ ] && cfg.vpnEndpointIps != [ ] && vpnEgressInterfaces != [ ]
-  ) ''
-    iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ct status dnat drop
-    iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ip daddr ${vpnEndpointIpMatch} udp dport ${toString cfg.vpnEndpointPort} accept
-  '';
+  vpnEndpointForwardRules =
+    lib.optionalString
+      (cfg.vpnBridgeInterfaces != [ ] && cfg.vpnEndpointIps != [ ] && vpnEgressInterfaces != [ ])
+      ''
+        iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ct status dnat drop
+        iifname ${vpnBridgeMatch} oifname ${vpnEgressMatch} ip daddr ${vpnEndpointIpMatch} udp dport ${toString cfg.vpnEndpointPort} accept
+      '';
 
   tailscaleInputRules = lib.optionalString cfg.allowTailscaleIngress ''
     iifname "${cfg.tailscaleInterface}" tcp dport { 22, 443 } accept
@@ -190,59 +192,61 @@ in
     # Zero public ingress (BR-01): use nftables and drop all unsolicited ingress and forward traffic.
     # Containers must bind to 127.0.0.1 (never 0.0.0.0) so rootful netavark PREROUTING DNAT
     # rules cannot bypass the host INPUT chain.
-    networking.nftables.enable = true;
+    networking = {
+      firewall = {
+        enable = true;
+        filterForward = true;
+        allowPing = false;
+        checkReversePath = "loose";
+        trustedInterfaces = [ ];
+        allowedTCPPorts = [ ];
+        # Allow Tailscale direct UDP connections on 41641; restrict to lanInterfaces once configured.
+        allowedUDPPorts = if cfg.lanInterfaces == [ ] then [ 41641 ] else [ ];
+        interfaces =
+          if cfg.lanInterfaces == [ ] then
+            { }
+          else
+            lib.genAttrs cfg.lanInterfaces (_: {
+              allowedUDPPorts = [ 41641 ];
+            });
+        extraInputRules = tailscaleInputRules;
+        extraForwardRules = joinRuleBlocks [
+          mediaForwardRules
+          exitNodeForwardRules
+          vpnEndpointForwardRules
+        ];
+      };
 
-    networking.firewall = {
-      enable = true;
-      filterForward = true;
-      allowPing = false;
-      checkReversePath = "loose";
-      trustedInterfaces = [ ];
-      allowedTCPPorts = [ ];
-      # Allow Tailscale direct UDP connections on 41641; restrict to lanInterfaces once configured.
-      allowedUDPPorts = if cfg.lanInterfaces == [ ] then [ 41641 ] else [ ];
-      interfaces =
-        if cfg.lanInterfaces == [ ] then
-          { }
-        else
-          lib.genAttrs cfg.lanInterfaces (_: {
-            allowedUDPPorts = [ 41641 ];
-          });
-      extraInputRules = tailscaleInputRules;
-      extraForwardRules = joinRuleBlocks [
-        mediaForwardRules
-        exitNodeForwardRules
-        vpnEndpointForwardRules
-      ];
+      nftables = {
+        enable = true;
+        tables.homelab-fw = {
+          family = "inet";
+          content = ''
+            chain input {
+              type filter hook input priority filter + 10; policy drop;
+
+            ${joinRuleBlocks inputRuleBlocks}
+            }
+
+            chain forward {
+              # Priority 10 executes after netavark (priority 0); policy drop overrides netavark accepts
+              type filter hook forward priority filter + 10; policy drop;
+
+            ${joinRuleBlocks forwardRuleBlocks}
+            }
+          '';
+        };
+      };
     };
 
-    boot.kernel.sysctl =
-      {
-        "net.ipv4.ip_forward" = 1;
-        "net.ipv4.conf.all.route_localnet" = 0;
-      }
-      // builtins.listToAttrs (
-        map (iface: lib.nameValuePair "net.ipv4.conf.${iface}.route_localnet" 0) (
-          lib.unique (cfg.lanInterfaces ++ cfg.wanInterfaces)
-        )
-      );
-
-    networking.nftables.tables.homelab-fw = {
-      family = "inet";
-      content = ''
-        chain input {
-          type filter hook input priority filter + 10; policy drop;
-
-        ${joinRuleBlocks inputRuleBlocks}
-        }
-
-        chain forward {
-          # Priority 10 executes after netavark (priority 0); policy drop overrides netavark accepts
-          type filter hook forward priority filter + 10; policy drop;
-
-        ${joinRuleBlocks forwardRuleBlocks}
-        }
-      '';
-    };
+    boot.kernel.sysctl = {
+      "net.ipv4.ip_forward" = 1;
+      "net.ipv4.conf.all.route_localnet" = 0;
+    }
+    // builtins.listToAttrs (
+      map (iface: lib.nameValuePair "net.ipv4.conf.${iface}.route_localnet" 0) (
+        lib.unique (cfg.lanInterfaces ++ cfg.wanInterfaces)
+      )
+    );
   };
 }
