@@ -116,6 +116,12 @@
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
         };
+
+        vm-secrets = import ./tests/vm-secrets.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          secretsModule = ./modules/secrets.nix;
+        };
       };
     };
 }

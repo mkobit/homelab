@@ -3,6 +3,7 @@
 {
   imports = [
     ./storage.nix
+    ../../modules/secrets.nix
   ];
 
   networking.hostName = lib.mkDefault "nas";

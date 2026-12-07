@@ -82,4 +82,9 @@ jobs:
           fi
 
       - name: Run VM checks
-        run: nix build .#checks.x86_64-linux.vm-smoke .#checks.x86_64-linux.vm-security --print-build-logs
+        run: |
+          nix build \
+            .#checks.x86_64-linux.vm-smoke \
+            .#checks.x86_64-linux.vm-security \
+            .#checks.x86_64-linux.vm-secrets \
+            --print-build-logs
