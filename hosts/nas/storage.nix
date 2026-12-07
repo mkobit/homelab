@@ -29,4 +29,13 @@
       description = "Base mountpoint for the ZFS data pool, left unset before procurement.";
     };
   };
+
+  config = {
+    boot.loader.systemd-boot.enable = lib.mkDefault true;
+
+    fileSystems."/" = {
+      device = lib.mkDefault "/dev/disk/by-label/nixos";
+      fsType = lib.mkDefault "ext4";
+    };
+  };
 }
