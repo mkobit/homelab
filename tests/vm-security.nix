@@ -206,9 +206,9 @@ pkgs.testers.runNixOSTest {
         "ip link set wg0 up"
     )
     vpn_peer.succeed(
-        "systemd-run --unit=vpn-tunnel-http ${pkgs.bash}/bin/bash -c "
-        "'exec ${pkgs.socat}/bin/socat TCP-LISTEN:80,bind=10.200.0.1,reuseaddr,fork "
-        "SYSTEM:\"printf \\\"HTTP/1.1 200 OK\\\\r\\\\nContent-Length: 6\\\\r\\\\n\\\\r\\\\nvpn-ok\\\"\"'"
+        "systemd-run --unit=vpn-tunnel-http "
+        "${pkgs.socat}/bin/socat TCP-LISTEN:80,bind=10.200.0.1,reuseaddr,fork "
+        "EXEC:${pkgs.writeShellScript "vpn-http-reply" "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 6\\r\\n\\r\\nvpn-ok'"}"
     )
     vpn_peer.succeed(
         "nft -f - <<'EOF'\n"
@@ -270,9 +270,8 @@ pkgs.testers.runNixOSTest {
         )
         nas.succeed(
             "systemd-run --unit=sim-cont-web --property=NetworkNamespacePath=/run/netns/sim-container "
-            "${pkgs.bash}/bin/bash -c "
-            "'exec ${pkgs.socat}/bin/socat TCP-LISTEN:8080,bind=10.88.0.10,reuseaddr,fork "
-            "SYSTEM:\"printf \\\"HTTP/1.1 200 OK\\\\r\\\\nContent-Length: 7\\\\r\\\\n\\\\r\\\\nleaked!\\\"\"'"
+            "${pkgs.socat}/bin/socat TCP-LISTEN:8080,bind=10.88.0.10,reuseaddr,fork "
+            "EXEC:${pkgs.writeShellScript "sim-cont-reply" "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 7\\r\\n\\r\\nleaked!'"}"
         )
         # Simulate permissive netavark PREROUTING DNAT and netavark forward accept
         netavark_nft = (
