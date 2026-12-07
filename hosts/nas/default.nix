@@ -36,5 +36,6 @@
   # Do not configure Intel QuickSync; disable AV1 hardware decode on Vega iGPUs.
   hardware.graphics.enable = true;
 
-  system.stateVersion = "25.05";
+  # Safe to set to "26.05" only before the first bare-metal install; never change after installation.
+  system.stateVersion = "26.05";
 }
