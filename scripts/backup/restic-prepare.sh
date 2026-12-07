@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Prepare atomic PostgreSQL dump before offsite restic backup (BR-04, BR-05).
+
+set -Eeuo pipefail
+
+PG_DUMP_BIN="${PG_DUMP_BIN:-pg_dump}"
+PG_RESTORE_BIN="${PG_RESTORE_BIN:-pg_restore}"
+SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
+
+APP_SERVICE="${APP_SERVICE:-immich-server}"
+DB_NAME="${DB_NAME:-immich}"
+DUMP_DIR="${DUMP_DIR:-/var/backups/db}"
+DUMP_FILE="${DUMP_FILE:-${DUMP_DIR}/immich.dump}"
+PART_FILE="${DUMP_FILE}.part"
+
+SERVICE_STOPPED=0
+
+log() {
+    printf '[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"
+}
+
+die() {
+    printf '[%s] ERROR: %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2
+    exit 1
+}
+
+require_cmd() {
+    local cmd="$1"
+    command -v "$cmd" >/dev/null 2>&1 || die "Required command not found: ${cmd}"
+}
+
+cleanup_and_restart() {
+    local exit_code=$?
+
+    if [[ -e "$PART_FILE" ]]; then
+        rm -f "$PART_FILE"
+    fi
+
+    if [[ "$SERVICE_STOPPED" -eq 1 ]]; then
+        log "Restarting service: ${APP_SERVICE}"
+        if ! "$SYSTEMCTL_BIN" start "$APP_SERVICE"; then
+            printf '[%s] ERROR: Failed to restart service: %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$APP_SERVICE" >&2
+            if [[ "$exit_code" -eq 0 ]]; then
+                exit_code=1
+            fi
+        fi
+    fi
+
+    exit "$exit_code"
+}
+
+main() {
+    require_cmd "$PG_DUMP_BIN"
+    require_cmd "$PG_RESTORE_BIN"
+    require_cmd "$SYSTEMCTL_BIN"
+
+    mkdir -p "$DUMP_DIR"
+    rm -f "$PART_FILE"
+
+    trap cleanup_and_restart EXIT
+
+    log "Stopping service: ${APP_SERVICE}"
+    "$SYSTEMCTL_BIN" stop "$APP_SERVICE"
+    SERVICE_STOPPED=1
+
+    log "Dumping database ${DB_NAME} to ${PART_FILE}"
+    "$PG_DUMP_BIN" -Fc -f "$PART_FILE" "$DB_NAME"
+
+    log "Verifying dump integrity with pg_restore --list"
+    "$PG_RESTORE_BIN" --list "$PART_FILE" >/dev/null
+
+    log "Moving verified dump into place: ${DUMP_FILE}"
+    mv -f "$PART_FILE" "$DUMP_FILE"
+
+    log "Database backup preparation complete"
+}
+
+main "$@"

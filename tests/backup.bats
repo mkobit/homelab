@@ -1,0 +1,148 @@
+#!/usr/bin/env bats
+
+setup() {
+    TEST_TMPDIR="$(mktemp -d)"
+    MOCK_BIN="${TEST_TMPDIR}/bin"
+    DUMP_DIR="${TEST_TMPDIR}/dumps"
+    RESTORE_DIR="${TEST_TMPDIR}/restore"
+    CALLS_LOG="${TEST_TMPDIR}/calls.log"
+
+    mkdir -p "$MOCK_BIN" "$DUMP_DIR" "$RESTORE_DIR"
+    touch "$CALLS_LOG"
+
+    export PREPARE_SCRIPT="${BATS_TEST_DIRNAME}/../scripts/backup/restic-prepare.sh"
+    export DRILL_SCRIPT="${BATS_TEST_DIRNAME}/../scripts/backup/restic-restore-drill.sh"
+    export CALLS_LOG
+    export DUMP_DIR
+    export DUMP_FILE="${DUMP_DIR}/immich.dump"
+    export RESTORE_TARGET_DIR="$RESTORE_DIR"
+
+    cat > "${MOCK_BIN}/systemctl" << 'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$CALLS_LOG"
+EOF
+    chmod +x "${MOCK_BIN}/systemctl"
+
+    cat > "${MOCK_BIN}/pg_dump" << 'EOF'
+#!/usr/bin/env bash
+printf 'pg_dump %s\n' "$*" >> "$CALLS_LOG"
+part_file=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -f)
+            part_file="$2"
+            shift 2
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+if [[ -n "$part_file" ]]; then
+    printf 'partial-dump-data\n' > "$part_file"
+fi
+if [[ "${MOCK_PG_DUMP_FAIL:-0}" -eq 1 ]]; then
+    exit 1
+fi
+EOF
+    chmod +x "${MOCK_BIN}/pg_dump"
+
+    cat > "${MOCK_BIN}/pg_restore" << 'EOF'
+#!/usr/bin/env bash
+printf 'pg_restore %s\n' "$*" >> "$CALLS_LOG"
+if [[ "${MOCK_PG_RESTORE_FAIL:-0}" -eq 1 ]]; then
+    exit 1
+fi
+printf '1; 0 0 TABLE public test\n'
+EOF
+    chmod +x "${MOCK_BIN}/pg_restore"
+
+    cat > "${MOCK_BIN}/restic" << 'EOF'
+#!/usr/bin/env bash
+printf 'restic %s\n' "$*" >> "$CALLS_LOG"
+target=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --target)
+            target="$2"
+            shift 2
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+if [[ "${MOCK_RESTIC_FAIL:-0}" -eq 1 ]]; then
+    exit 1
+fi
+if [[ -n "$target" ]]; then
+    mkdir -p "${target}/photos"
+    printf 'sample-image-bytes\n' > "${target}/photos/sample.jpg"
+    if [[ "${MOCK_RESTIC_OMIT_DUMP:-0}" -ne 1 ]]; then
+        mkdir -p "${target}/var/backups/db"
+        printf 'pg-custom-dump-bytes\n' > "${target}/var/backups/db/immich.dump"
+    fi
+fi
+EOF
+    chmod +x "${MOCK_BIN}/restic"
+
+    export PG_DUMP_BIN="${MOCK_BIN}/pg_dump"
+    export PG_RESTORE_BIN="${MOCK_BIN}/pg_restore"
+    export SYSTEMCTL_BIN="${MOCK_BIN}/systemctl"
+    export RESTIC_BIN="${MOCK_BIN}/restic"
+}
+
+teardown() {
+    rm -rf "$TEST_TMPDIR"
+}
+
+@test "restic-prepare.sh succeeds, verifies dump, moves atomically, and restarts service" {
+    run "$PREPARE_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "$DUMP_FILE" ]
+    [ ! -e "${DUMP_FILE}.part" ]
+
+    grep -Fxq "systemctl stop immich-server" "$CALLS_LOG"
+    grep -Fxq "systemctl start immich-server" "$CALLS_LOG"
+    grep -q "^pg_dump -Fc -f ${DUMP_FILE}\.part " "$CALLS_LOG"
+    grep -Fxq "pg_restore --list ${DUMP_FILE}.part" "$CALLS_LOG"
+}
+
+@test "restic-prepare.sh cleans .part and restarts service when pg_dump fails" {
+    MOCK_PG_DUMP_FAIL=1 run "$PREPARE_SCRIPT"
+    [ "$status" -ne 0 ]
+    [ ! -e "${DUMP_FILE}.part" ]
+    [ ! -e "$DUMP_FILE" ]
+
+    grep -Fxq "systemctl stop immich-server" "$CALLS_LOG"
+    grep -Fxq "systemctl start immich-server" "$CALLS_LOG"
+}
+
+@test "restic-prepare.sh aborts before mv, cleans .part, and restarts service when pg_restore fails" {
+    MOCK_PG_RESTORE_FAIL=1 run "$PREPARE_SCRIPT"
+    [ "$status" -ne 0 ]
+    [ ! -e "${DUMP_FILE}.part" ]
+    [ ! -e "$DUMP_FILE" ]
+
+    grep -Fxq "systemctl stop immich-server" "$CALLS_LOG"
+    grep -Fxq "systemctl start immich-server" "$CALLS_LOG"
+}
+
+@test "restic-restore-drill.sh succeeds when sample files and valid DB dump are restored" {
+    run "$DRILL_SCRIPT"
+    [ "$status" -eq 0 ]
+    [ -f "${RESTORE_DIR}/photos/sample.jpg" ]
+    [ -f "${RESTORE_DIR}/var/backups/db/immich.dump" ]
+    grep -Fxq "pg_restore --list ${RESTORE_DIR}/var/backups/db/immich.dump" "$CALLS_LOG"
+}
+
+@test "restic-restore-drill.sh fails when restored DB dump is missing" {
+    MOCK_RESTIC_OMIT_DUMP=1 run "$DRILL_SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"missing or empty"* ]]
+}
+
+@test "restic-restore-drill.sh fails when restored DB dump is corrupt" {
+    MOCK_PG_RESTORE_FAIL=1 run "$DRILL_SCRIPT"
+    [ "$status" -ne 0 ]
+}
