@@ -9,7 +9,7 @@ Status: **Pre-procurement (target purchase: post-Christmas 2026)**
   - Disable RGB LEDs in UEFI/Linux.
 - **Compute**: AMD Socket AM4 monolithic APU with integrated Radeon Vega graphics (`/dev/dri/renderD128` VA-API).
 - **Environment**: Headless closet, target `<25 dB` and low idle power (`20W–30W` server target; `30W–40W` realistic wall budget when 3.5-inch HDDs are active).
-- **Storage**: 1x TLC NVMe SSD (OS, container state, Immich DB) + 2x **CMR-only** SATA HDDs in a ZFS mirror (no SMR drives).
+- **Storage**: 1x TLC NVMe SSD (OS, container state, Immich DB) + **CMR-only** SATA HDDs in a ZFS pool (2-drive mirror or multi-drive mirror/RAIDZ1 depending on post-Christmas pricing; no SMR drives).
 - **Power protection**: Compact USB UPS with `nut` (`usbhid-ups`) support for clean shutdown on power loss (`BR-04`).
 
 ## Component matrix and estimated costs (late-2026 USD)
