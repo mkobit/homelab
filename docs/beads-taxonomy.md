@@ -21,7 +21,7 @@ Use built-in `bd` types only:
 - `agent-ready`: Scoped, unblocked, and verifiable without human input.
 - `human`: Requires human judgment, credentials, spending, or physical hardware action.
 - `needs-decision`: Blocked on an open architectural or product choice.
-- `needs-egm`: Requires multi-perspective Elephant-Goldfish design before implementation.
+- `needs-design`: Requires multi-perspective design (using Elephant-Goldfish Model) before implementation.
 - `discovery`: Filed via `discovered-from` during another bead.
 - `blocked-external`: Waiting on procurement, shipping, or an external gate (`gh:pr`, `gh:run`).
 

@@ -1,6 +1,6 @@
 # ADR 0001: OS and IaC stack
 
-Status: **Proposed** (pending `decision` bead sign-off)
+Status: **Accepted** (`homelab-xf8.1`)
 
 ## Context
 

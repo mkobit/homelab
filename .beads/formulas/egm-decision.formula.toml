@@ -15,7 +15,7 @@ required = true
 id = "egm-critique"
 title = "Run EGM multi-perspective critique for {{topic}}"
 type = "spike"
-labels = ["needs-egm", "agent-ready"]
+labels = ["needs-design", "agent-ready"]
 description = "Invoke parallel pro EGM reviewers (egm-design, egm-zoom-out, egm-inventive-catalyst) to surface risks, trade-offs, and invariants for {{topic}}."
 
 [[steps]]
