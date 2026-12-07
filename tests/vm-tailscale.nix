@@ -47,6 +47,6 @@ pkgs.testers.runNixOSTest {
     assert "fib saddr . mark . iif" not in rpfilter_rules, f"Unexpected strict rpfilter rule: {rpfilter_rules}"
 
     # Validate SEC-04 key-expiry check logic against mock tailscale status --json payloads.
-    nas.succeed("${pkgs.bash}/bin/bash ${../scripts/tailscale/test-check-key-expiry.sh}")
+    nas.succeed("JQ_BIN=${pkgs.jq}/bin/jq ${pkgs.bash}/bin/bash ${../scripts/tailscale}/test-check-key-expiry.sh")
   '';
 }
