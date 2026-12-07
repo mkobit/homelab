@@ -1,0 +1,27 @@
+name: Policy invariants
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  policy-invariants:
+    name: Check policy invariants
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Lint shell scripts with shellcheck
+        run: shellcheck scripts/ci/*.sh
+
+      - name: Run policy invariant self-tests
+        run: bash scripts/ci/test-policy-invariants.sh
+
+      - name: Run policy invariant checks
+        run: bash scripts/ci/check-policy-invariants.sh
