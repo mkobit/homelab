@@ -6,9 +6,16 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  flake-check:
-    name: Validate flake and VM smoke test
+  fast-checks:
+    name: Fast flake checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -18,12 +25,7 @@ jobs:
         uses: cachix/install-nix-action@v30
         with:
           enable-flakes: true
-
-      - name: Enable KVM device permissions if available
-        run: |
-          if [ -e /dev/kvm ]; then
-            sudo chmod 666 /dev/kvm
-          fi
+          extra_nix_config: access-tokens = github.com=${{ github.token }}
 
       - name: Show flake outputs
         run: nix flake show
@@ -31,5 +33,44 @@ jobs:
       - name: Evaluate flake checks
         run: nix flake check --no-build
 
-      - name: Run VM smoke check
-        run: nix build .#checks.x86_64-linux.vm-smoke --print-build-logs
+      - name: Evaluate NAS system derivation
+        run: nix eval .#nixosConfigurations.nas.config.system.build.toplevel.drvPath
+
+  vm-tests:
+    name: VM security and smoke tests
+    needs: fast-checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v30
+        with:
+          enable-flakes: true
+          extra_nix_config: access-tokens = github.com=${{ github.token }}
+
+      - name: Cache Nix store
+        uses: nix-community/cache-nix-action@v1
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', '**/*.nix') }}
+          restore-prefixes-first-match: |
+            nix-${{ runner.os }}-
+          gc-max-store-size-linux: 5000000000
+
+      - name: Enable KVM device permissions if available
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+
+      - name: Run VM checks
+        run: nix build .#checks.x86_64-linux.vm-smoke .#checks.x86_64-linux.vm-security --print-build-logs
