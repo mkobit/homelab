@@ -97,11 +97,17 @@ pkgs.testers.runNixOSTest {
         serviceConfig = {
           NetworkNamespacePath = "/run/netns/vpn";
           BindReadOnlyPaths = [ "/etc/netns/vpn/resolv.conf:/etc/resolv.conf" ];
-          ExecStart = pkgs.writeShellScript "qbt-sim-run" ''
-            exec ${pkgs.socat}/bin/socat \
-              TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
-              SYSTEM:'printf "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok"'
-          '';
+          ExecStart =
+            let
+              replyScript = pkgs.writeShellScript "qbt-http-reply" ''
+                printf 'HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nqbt-ok'
+              '';
+            in
+            pkgs.writeShellScript "qbt-sim-run" ''
+              exec ${pkgs.socat}/bin/socat \
+                TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork \
+                EXEC:${replyScript}
+            '';
           Restart = "no";
         };
       };
