@@ -58,20 +58,7 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 <!-- END BEADS INTEGRATION -->
 
 
-## Build & Test
+## Project guidance
 
-_Add your build and test commands here_
-
-```bash
-# Example:
-# npm install
-# npm test
-```
-
-## Architecture Overview
-
-_Add a brief overview of your project architecture_
-
-## Conventions & Patterns
-
-_Add your project-specific conventions here_
+See [AGENTS.md](AGENTS.md) for business rules (`BR-01`–`BR-07`), documentation links, and agent authority boundaries.
+See [docs/beads-taxonomy.md](docs/beads-taxonomy.md) for issue types, labels, and `.beads/formulas/`.

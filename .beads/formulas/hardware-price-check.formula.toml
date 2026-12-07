@@ -1,0 +1,31 @@
+formula = "hardware-price-check"
+description = "Periodic hardware price and availability check against docs/hardware-worksheet.md"
+version = 1
+type = "workflow"
+
+[vars.check_date]
+description = "Check date (e.g., 2026-12-14)"
+required = true
+
+[[steps]]
+id = "scan-prices"
+title = "Check component prices and stock ({{check_date}})"
+type = "chore"
+labels = ["agent-ready", "hw:compute", "hw:storage", "hw:power"]
+description = "Check current prices for candidate parts in docs/hardware-worksheet.md, verifying 51mm RAM clearance, CMR-only HDDs, and nut USB UPS compatibility."
+
+[[steps]]
+id = "update-worksheet"
+title = "Update hardware worksheet and flag deals ({{check_date}})"
+type = "task"
+needs = ["scan-prices"]
+labels = ["agent-ready", "hw:compute"]
+description = "Record updated price bands in docs/hardware-worksheet.md and note any post-Christmas deal worth human review."
+
+[[steps]]
+id = "procurement-gate"
+title = "Review deals and approve purchase ({{check_date}})"
+type = "gate"
+needs = ["update-worksheet"]
+labels = ["human", "hw:compute"]
+description = "Human reviews price update and either defers or proceeds with Phase 1 / Phase 2 procurement."
