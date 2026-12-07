@@ -61,10 +61,11 @@ jobs:
       - name: Cache Nix store
         uses: nix-community/cache-nix-action@v1
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', '**/*.nix') }}
-          restore-prefixes-first-match: |
+          key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', '**/*.nix') }}
+          restore-keys: |
             nix-${{ runner.os }}-
-          gc-max-store-size-linux: 5000000000
+          linux-gc-enabled: true
+          linux-max-store-size: 5000000000
 
       - name: Enable KVM device permissions if available
         run: |
