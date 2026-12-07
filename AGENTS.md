@@ -125,3 +125,38 @@ bd prime                # Refresh Beads context
 
 **Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 <!-- END BEADS CODEX SETUP -->
+
+## Project overview
+
+Private, self-hosted home media server, personal cloud, and cold-storage NAS (`mkobit/homelab`), built for future expansion across homelab workloads.
+Priorities: **Security (#1)** and **Durability (#1.5)**.
+
+### Hard business rules (`BR-01`–`BR-07`)
+
+- `BR-01` (Zero public ingress): No open router ports and no public reverse proxy; all remote access runs inside Tailscale. Never bind container ports to `0.0.0.0`.
+- `BR-02` (Strict torrent VPN isolation): Isolate torrent traffic inside a VPN namespace/container with a hard killswitch. Keep non-torrent services outside the tunnel.
+- `BR-03` (No plaintext secrets in Git): Never commit plaintext credentials, tokens, WireGuard keys, or private `age` keys. Encrypt secrets with `SOPS` + `age` (`*.sops.*`).
+- `BR-04` (Power-loss metadata resilience): Use Copy-on-Write storage (`ZFS`) with scrubs, `SMART` checks, and clean shutdown handling.
+- `BR-05` (Data-only offsite backups): Back up irreplaceable data (photos, documents, music, DB dumps, IaC); exclude OS images and replaceable movies/TV.
+- `BR-06` (Storage-tier-safe backups): Match backup tooling to target storage semantics.
+- `BR-07` (Periodic restore sanity checks): Run scheduled restore drills verifying keys, sample files (~100MB), and DB dump integrity.
+
+### Technical pitfalls to guard against
+
+- Do not set `copies=2` on a 2-drive ZFS mirror.
+- Do not configure Intel QuickSync on an AMD APU (use AMD VA-API `/dev/dri/renderD128`; disable AV1 hardware decode on Vega).
+- Do not add high-idle enterprise SAS3 HBAs (blows the 20W–30W target).
+- Do not hardcode device paths, disk IDs, or mount points before hardware procurement.
+
+### Key documentation
+
+- Design decisions (ADRs): [docs/design/README.md](docs/design/README.md)
+- Hardware procurement worksheet: [docs/hardware-worksheet.md](docs/hardware-worksheet.md)
+- Beads taxonomy and formulas: [docs/beads-taxonomy.md](docs/beads-taxonomy.md)
+
+### Agent authority boundaries
+
+- **IaC Builder** (worktree-isolated): Authors IaC, container configs, CI checks, scripts, and tests. Must not access live NAS SSH, Tailscale keys, or private `age` keys.
+- **Security / Design Gate**: Required review on changes to firewall/`nftables`/Tailscale (`BR-01`), VPN/`gluetun` (`BR-02`), `SOPS`/secrets (`BR-03`), `ZFS`/backup code (`BR-04`–`BR-07`), or stateful DB versions.
+- **Human (`human` gate)**: Owns hardware procurement, `zpool create`, break-glass `age` custody, live deploys, and `BR-07` restore sign-off.
+

@@ -1,0 +1,31 @@
+formula = "restore-drill"
+description = "Execute periodic BR-07 offsite restore sanity check"
+version = 1
+type = "workflow"
+
+[vars.drill_date]
+description = "Drill identifier (e.g., 2027-01)"
+required = true
+
+[[steps]]
+id = "verify-custody"
+title = "Verify break-glass age key and backup credentials ({{drill_date}})"
+type = "chore"
+labels = ["human", "sec:secrets", "backups:offsite"]
+description = "Confirm offline KeePassXC / YubiKey break-glass age key decrypts backup repository credentials."
+
+[[steps]]
+id = "scratch-restore"
+title = "Restore ~100MB sample and DB dump to scratch ({{drill_date}})"
+type = "chore"
+needs = ["verify-custody"]
+labels = ["human", "backups:offsite"]
+description = "Restore a ~100MB sample of irreplaceable data plus latest Immich PostgreSQL dump to an isolated scratch path and verify checksums/schema."
+
+[[steps]]
+id = "record-evidence"
+title = "Sign off BR-07 restore drill ({{drill_date}})"
+type = "gate"
+needs = ["scratch-restore"]
+labels = ["human", "backups:offsite"]
+description = "Record drill duration, egress cost, and verification result, then clean up scratch files."
