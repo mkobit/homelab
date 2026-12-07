@@ -5,6 +5,7 @@
     ./storage.nix
     ../../modules/secrets.nix
     ../../modules/storage-zfs.nix
+    ../../modules/tailscale.nix
   ];
 
   networking.hostName = lib.mkDefault "nas";
