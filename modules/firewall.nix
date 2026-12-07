@@ -71,11 +71,11 @@ let
 
   lanUdp41641Rule =
     if cfg.lanInterfaces != [ ] then
-      ''iifname ${lanMatch} udp dport 41641 accept''
+      "iifname ${lanMatch} udp dport 41641 accept"
     else if cfg.wanInterfaces != [ ] then
-      ''iifname != ${wanMatch} udp dport 41641 accept''
+      "iifname != ${wanMatch} udp dport 41641 accept"
     else
-      ''udp dport 41641 accept'';
+      "udp dport 41641 accept";
 
   inputRuleBlocks = [
     ''

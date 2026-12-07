@@ -2,7 +2,7 @@
   description = "Homelab NixOS infrastructure";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
     sops-nix = {
       url = "github:Mic92/sops-nix";
@@ -40,7 +40,7 @@
           age
           shellcheck
           bats
-          nixfmt-rfc-style
+          nixfmt
           statix
           deadnix
         ];
@@ -55,7 +55,7 @@
         nixfmt =
           pkgs.runCommand "nixfmt-check"
             {
-              nativeBuildInputs = [ pkgs.nixfmt-rfc-style ];
+              nativeBuildInputs = [ pkgs.nixfmt ];
             }
             ''
               find ${self} -name '*.nix' -exec nixfmt --check {} +
@@ -115,6 +115,12 @@
         vm-security = import ./tests/vm-security.nix {
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
+        };
+
+        vm-secrets = import ./tests/vm-secrets.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          secretsModule = ./modules/secrets.nix;
         };
       };
     };
