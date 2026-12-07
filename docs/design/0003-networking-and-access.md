@@ -1,6 +1,8 @@
 # ADR 0003: Tailscale overlay, Eero LAN, and VPN isolation
 
-Status: **Accepted** (`homelab-xf8.3`, pending deeper pre-deploy security verification)
+Status: **Accepted** (`homelab-xf8.3`)
+
+> **Note**: [docs/design/0005-network-security-verification.md](0005-network-security-verification.md) supersedes the `group:family -> tag:nas` and `*arr -> 127.0.0.1` guidance in this ADR.
 
 ## Context
 
