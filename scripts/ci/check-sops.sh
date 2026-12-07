@@ -7,7 +7,7 @@ repo_root=""
 
 check_dependencies() {
   local cmd
-  for cmd in git grep; do
+  for cmd in git grep sops; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       printf 'ERROR: Required command not found: %s\n' "$cmd" >&2
       return 1
@@ -62,11 +62,9 @@ validate_sops_file() {
     return 1
   fi
 
-  if command -v sops >/dev/null 2>&1; then
-    if ! sops filestatus "$full_path" >/dev/null 2>&1; then
-      printf 'ERROR: sops filestatus validation failed for %s\n' "$file" >&2
-      return 1
-    fi
+  if ! sops filestatus "$full_path" >/dev/null 2>&1; then
+    printf 'ERROR: sops filestatus validation failed for %s\n' "$file" >&2
+    return 1
   fi
 }
 
