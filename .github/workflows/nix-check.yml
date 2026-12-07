@@ -87,4 +87,5 @@ jobs:
             .#checks.x86_64-linux.vm-smoke \
             .#checks.x86_64-linux.vm-security \
             .#checks.x86_64-linux.vm-secrets \
+            .#checks.x86_64-linux.vm-tailscale \
             --print-build-logs

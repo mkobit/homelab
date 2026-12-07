@@ -46,6 +46,11 @@
         ];
       };
 
+      nixosModules = {
+        firewall = ./modules/firewall.nix;
+        tailscale = ./modules/tailscale.nix;
+      };
+
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = nasModules;
@@ -109,6 +114,8 @@
             nas.succeed("podman --version")
             nas.succeed("command -v zpool")
             nas.succeed("systemctl is-enabled smartd.service")
+            nas.succeed("systemctl is-enabled tailscaled.service")
+            nas.succeed("systemctl is-enabled tailscale-key-expiry-check.timer")
           '';
         };
 
@@ -121,6 +128,12 @@
           inherit pkgs;
           sopsModule = sops-nix.nixosModules.sops;
           secretsModule = ./modules/secrets.nix;
+        };
+
+        vm-tailscale = import ./tests/vm-tailscale.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleModule = ./modules/tailscale.nix;
         };
       };
     };
