@@ -1,0 +1,35 @@
+name: Nix flake checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  flake-check:
+    name: Validate flake and VM smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v30
+        with:
+          enable-flakes: true
+
+      - name: Enable KVM device permissions if available
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+
+      - name: Show flake outputs
+        run: nix flake show
+
+      - name: Evaluate flake checks
+        run: nix flake check --no-build
+
+      - name: Run VM smoke check
+        run: nix build .#checks.x86_64-linux.vm-smoke --print-build-logs

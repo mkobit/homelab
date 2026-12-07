@@ -1,0 +1,74 @@
+{
+  description = "Homelab NixOS infrastructure";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+
+    sops-nix = {
+      url = "github:Mic92/sops-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    disko = {
+      url = "github:nix-community/disko";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      sops-nix,
+      disko,
+      ...
+    }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in
+    {
+      nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          ./hosts/nas
+          ./modules/firewall.nix
+          sops-nix.nixosModules.sops
+          disko.nixosModules.disko
+        ];
+      };
+
+      checks.${system}.vm-smoke = pkgs.testers.runNixOSTest {
+        name = "nas-vm-smoke";
+
+        nodes.nas =
+          { config, ... }:
+          {
+            imports = [
+              ./hosts/nas
+              ./modules/firewall.nix
+            ];
+
+            # Verify storage options remain abstract before hardware procurement.
+            assertions = [
+              {
+                assertion = config.homelab.storage.bootDevice == null;
+                message = "homelab.storage.bootDevice must remain null before procurement";
+              }
+              {
+                assertion = config.homelab.storage.dataPoolDevices == [ ];
+                message = "homelab.storage.dataPoolDevices must remain empty before procurement";
+              }
+            ];
+          };
+
+        testScript = ''
+          nas.wait_for_unit("multi-user.target")
+          nas.succeed("nft list ruleset | grep -q '41641'")
+          nas.succeed("podman --version")
+          nas.succeed("command -v zpool")
+          nas.succeed("systemctl is-enabled smartd.service")
+        '';
+      };
+    };
+}
