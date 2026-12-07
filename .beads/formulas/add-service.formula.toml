@@ -8,36 +8,20 @@ description = "Service name (e.g., immich, navidrome, jellyfin)"
 required = true
 
 [vars.domain_label]
-description = "Subsystem label (e.g., media:photos, media:music, media:video, media:books)"
+description = "Coarse subsystem label (e.g., media, net, storage, backups, sec, iac, hw)"
 required = true
 
 [[steps]]
-id = "storage-placement"
-title = "Define ZFS dataset and NVMe state placement for {{service}}"
+id = "implement-service"
+title = "Implement {{service}} with storage and backup wiring"
 type = "task"
-labels = ["agent-ready", "storage:zfs", "{{domain_label}}"]
-description = "Separate durable DB/app state (NVMe) from bulk media (ZFS mirror). Ensure no copies=2 on mirror and no hardcoded disk paths."
+labels = ["agent-ready", "iac", "storage", "backups", "{{domain_label}}"]
+description = "Author pinned NixOS/OCI module for {{service}}, wire NVMe/ZFS dataset paths without hardcoded disk IDs or copies=2 on a 2-drive mirror, enforce BR-01 (no 0.0.0.0 bind) and BR-02 (VPN isolation if applicable), and include durable DB dumps and app state in sanoid and offsite restic backups (BR-05, BR-06) while excluding replaceable caches."
 
 [[steps]]
-id = "iac-and-isolation"
-title = "Author IaC module and network isolation for {{service}}"
-type = "task"
-needs = ["storage-placement"]
-labels = ["agent-ready", "iac:os", "{{domain_label}}"]
-description = "Define pinned OCI container/module for {{service}}. Enforce BR-01 (no 0.0.0.0 bind) and BR-02 (VPN isolation if applicable)."
-
-[[steps]]
-id = "backup-hookup"
-title = "Add {{service}} durable state to sanoid and offsite backups"
-type = "task"
-needs = ["iac-and-isolation"]
-labels = ["agent-ready", "backups:offsite", "{{domain_label}}"]
-description = "Include {{service}} DB dumps and app state in volume-transparent offsite backups (BR-05, BR-06); exclude replaceable caches."
-
-[[steps]]
-id = "live-deploy-gate"
-title = "Provision secrets and deploy {{service}}"
+id = "secrets-and-deploy"
+title = "Configure secrets and live deploy for {{service}}"
 type = "gate"
-needs = ["backup-hookup"]
-labels = ["human", "{{domain_label}}"]
-description = "Encrypt {{service}} secrets with SOPS/age, update Tailscale ACLs, and deploy to host."
+needs = ["implement-service"]
+labels = ["human", "sec", "{{domain_label}}"]
+description = "Encrypt {{service}} secrets with SOPS/age, update Tailscale ACLs, and deploy to the live host."

@@ -13,10 +13,9 @@ required = true
 
 [[steps]]
 id = "egm-critique"
-title = "Run EGM multi-perspective critique for {{topic}}"
+title = "Run multi-perspective critique for {{topic}}"
 type = "spike"
-labels = ["needs-design", "agent-ready"]
-description = "Invoke parallel pro EGM reviewers (egm-design, egm-zoom-out, egm-inventive-catalyst) to surface risks, trade-offs, and invariants for {{topic}}."
+description = "Evaluate {{topic}} across security, simplicity, and implementation readiness to surface risks, trade-offs, and invariants."
 
 [[steps]]
 id = "author-adr"
@@ -31,5 +30,5 @@ id = "human-signoff"
 title = "Approve decision: {{topic}}"
 type = "gate"
 needs = ["author-adr"]
-labels = ["human", "needs-decision"]
+labels = ["human"]
 description = "Review {{adr_path}}, pick the target option, and resolve this gate to unblock downstream implementation."
