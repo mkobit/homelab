@@ -29,6 +29,7 @@
       nasModules = [
         ./hosts/nas
         ./modules/firewall.nix
+        ./modules/vpn-netns.nix
         sops-nix.nixosModules.sops
         disko.nixosModules.disko
       ];
@@ -122,6 +123,7 @@
         vm-security = import ./tests/vm-security.nix {
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
+          vpnNetnsModule = ./modules/vpn-netns.nix;
         };
 
         vm-secrets = import ./tests/vm-secrets.nix {

@@ -1,0 +1,268 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.homelab.vpnNetns;
+  netnsUnit = "netns@${cfg.namespace}.service";
+  netnsPath = "/run/netns/${cfg.namespace}";
+  resolvConfPath = "/etc/netns/${cfg.namespace}/resolv.conf";
+
+  resolvConfContent = lib.concatMapStringsSep "\n" (ns: "nameserver ${ns}") cfg.dnsServers;
+
+  netnsUpScript = pkgs.writeShellScript "netns-${cfg.namespace}-up" ''
+    set -euo pipefail
+    mkdir -p /run/netns "/etc/netns/${cfg.namespace}"
+
+    if [ ! -e "${netnsPath}" ]; then
+      ${pkgs.iproute2}/bin/ip netns add "${cfg.namespace}"
+    fi
+
+    # BR-02: Disable IPv6 and Router Advertisements inside the VPN namespace before adding interfaces.
+    ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" ${pkgs.procps}/bin/sysctl -w \
+      net.ipv6.conf.all.disable_ipv6=1 \
+      net.ipv6.conf.default.disable_ipv6=1 \
+      net.ipv6.conf.all.accept_ra=0 \
+      net.ipv6.conf.default.accept_ra=0
+
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link set lo up
+
+    # BR-02: Dedicated namespace-only DNS configuration (never host 127.0.0.53 or LAN DNS).
+    cat <<'EOF' > "${resolvConfPath}"
+    ${resolvConfContent}
+    EOF
+    chmod 0644 "${resolvConfPath}"
+
+    # BR-02: Load belt-and-suspenders nftables output killswitch before wg0 or torrent services start.
+    ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" ${pkgs.nftables}/bin/nft -f - <<'EOF'
+    table inet vpn-ns-killswitch {
+      chain output {
+        type filter hook output priority 0; policy drop;
+        oifname "lo" accept
+        oifname "${cfg.interfaceName}" meta nfproto ipv4 accept
+      }
+    }
+    EOF
+  '';
+
+  wgUpScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-up" ''
+    set -euo pipefail
+
+    if [ ! -r "${cfg.configFile}" ]; then
+      echo "WireGuard configuration file is not readable: ${cfg.configFile}" >&2
+      exit 1
+    fi
+
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link del "${cfg.interfaceName}" 2>/dev/null || true
+    ${pkgs.iproute2}/bin/ip link del "${cfg.interfaceName}" 2>/dev/null || true
+
+    ${pkgs.iproute2}/bin/ip link add "${cfg.interfaceName}" type wireguard
+    ${pkgs.iproute2}/bin/ip link set "${cfg.interfaceName}" netns "${cfg.namespace}"
+    ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" ${pkgs.wireguard-tools}/bin/wg setconf "${cfg.interfaceName}" "${cfg.configFile}"
+    ${lib.concatMapStringsSep "\n" (addr: ''
+      ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" addr add "${addr}" dev "${cfg.interfaceName}"
+    '') cfg.addresses}
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link set "${cfg.interfaceName}" up
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route replace default dev "${cfg.interfaceName}"
+  '';
+
+  wgVerifyScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-verify" ''
+    set -euo pipefail
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link show dev "${cfg.interfaceName}" | grep -q 'UP'
+    ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route show default dev "${cfg.interfaceName}" | grep -q '^default'
+  '';
+in
+{
+  options.homelab.vpnNetns = {
+    enable = lib.mkEnableOption "isolated kernel WireGuard VPN network namespace";
+
+    namespace = lib.mkOption {
+      type = lib.types.str;
+      default = "vpn";
+      description = "Name of the isolated network namespace.";
+    };
+
+    interfaceName = lib.mkOption {
+      type = lib.types.str;
+      default = "wg0";
+      description = "WireGuard interface name inside the isolated network namespace.";
+    };
+
+    autoStart = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Start wg-netns.service automatically at boot (disable when tests inject ephemeral keys after boot).";
+    };
+
+    configFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Path to the wg setconf file (for example a SOPS-decrypted secret or ephemeral test config).";
+    };
+
+    addresses = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "IPv4 CIDR addresses assigned to the WireGuard interface inside the namespace.";
+    };
+
+    dnsServers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "10.64.0.1" ];
+      description = "VPN tunnel-internal DNS server IPv4 addresses written to /etc/netns/<namespace>/resolv.conf.";
+    };
+
+    boundServices = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Systemd service names coupled to wg-netns.service via BindsTo= inside the VPN namespace.";
+    };
+
+    controlProxy = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Expose a Unix domain socket via systemd-socket-proxyd for *arr control-plane isolation.";
+      };
+
+      socketPath = lib.mkOption {
+        type = lib.types.str;
+        default = "/run/qbt-control/webui.sock";
+        description = "Unix domain socket path listening for *arr control-plane connections.";
+      };
+
+      socketGroup = lib.mkOption {
+        type = lib.types.str;
+        default = "qbt-ctrl";
+        description = "Group owning the control-plane Unix domain socket (mode 0660).";
+      };
+
+      targetAddress = lib.mkOption {
+        type = lib.types.str;
+        default = "127.0.0.1";
+        description = "Loopback target address inside the VPN namespace for systemd-socket-proxyd.";
+      };
+
+      targetPort = lib.mkOption {
+        type = lib.types.port;
+        default = 8080;
+        description = "Target port inside the VPN namespace for systemd-socket-proxyd.";
+      };
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.configFile != null;
+        message = "homelab.vpnNetns.configFile must be set when homelab.vpnNetns.enable is true.";
+      }
+      {
+        assertion = cfg.addresses != [ ];
+        message = "homelab.vpnNetns.addresses must not be empty when homelab.vpnNetns.enable is true.";
+      }
+      {
+        assertion = cfg.dnsServers != [ ];
+        message = "homelab.vpnNetns.dnsServers must not be empty to prevent DNS leaks (BR-02).";
+      }
+      {
+        assertion = !(builtins.elem "127.0.0.53" cfg.dnsServers);
+        message = "homelab.vpnNetns.dnsServers must not use host systemd-resolved stub 127.0.0.53 (BR-02).";
+      }
+    ];
+
+    environment.systemPackages = with pkgs; [
+      iproute2
+      nftables
+      wireguard-tools
+    ];
+
+    users.groups = lib.mkIf cfg.controlProxy.enable {
+      ${cfg.controlProxy.socketGroup} = { };
+    };
+
+    systemd.services = {
+      "netns@${cfg.namespace}" = {
+        description = "Isolated torrent VPN network namespace (${cfg.namespace})";
+        before = [ "network.target" ];
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = netnsUpScript;
+          ExecStop = "${pkgs.iproute2}/bin/ip netns del ${cfg.namespace} || true";
+        };
+      };
+
+      wg-netns = {
+        description = "WireGuard interface (${cfg.interfaceName}) inside netns/${cfg.namespace}";
+        bindsTo = [ netnsUnit ];
+        requires = [
+          netnsUnit
+          "network.target"
+        ];
+        after = [
+          netnsUnit
+          "network.target"
+        ];
+        wantedBy = lib.mkIf cfg.autoStart [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = wgUpScript;
+          ExecStartPost = wgVerifyScript;
+          ExecStop = "${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName} || true";
+        };
+      };
+    }
+    // lib.optionalAttrs cfg.controlProxy.enable {
+      qbt-control-proxy = {
+        description = "Unix socket proxy to qBittorrent WebUI inside netns/${cfg.namespace}";
+        bindsTo = [ "wg-netns.service" ];
+        requires = [
+          "wg-netns.service"
+          "qbt-control-proxy.socket"
+        ];
+        after = [
+          "wg-netns.service"
+          "qbt-control-proxy.socket"
+        ];
+        serviceConfig = {
+          NetworkNamespacePath = netnsPath;
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${cfg.controlProxy.targetAddress}:${toString cfg.controlProxy.targetPort}";
+          PrivateTmp = true;
+          NoNewPrivileges = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+        };
+      };
+    }
+    // lib.genAttrs cfg.boundServices (_: {
+      bindsTo = [ "wg-netns.service" ];
+      requires = [ "wg-netns.service" ];
+      after = [ "wg-netns.service" ];
+      serviceConfig = {
+        NetworkNamespacePath = netnsPath;
+        BindReadOnlyPaths = [ "${resolvConfPath}:/etc/resolv.conf" ];
+      };
+    });
+
+    systemd.sockets = lib.mkIf cfg.controlProxy.enable {
+      qbt-control-proxy = {
+        description = "Control-plane Unix socket for *arr access to qBittorrent WebUI";
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = cfg.controlProxy.socketPath;
+          SocketMode = "0660";
+          SocketUser = "root";
+          SocketGroup = cfg.controlProxy.socketGroup;
+          DirectoryMode = "0750";
+          RemoveOnStop = true;
+        };
+      };
+    };
+  };
+}
