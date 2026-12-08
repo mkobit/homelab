@@ -1,0 +1,139 @@
+{
+  // Tailscale ACL policy-as-code for homelab (ADR 0003, ADR 0005, BR-01).
+  // Replace placeholder emails before applying to Tailscale Admin Console or GitOps sync.
+
+  // Household member groups
+  "groups": {
+    "group:family": [
+      "family@example.com"
+    ]
+  },
+
+  // Only admins can assign or rotate infrastructure tags
+  "tagOwners": {
+    "tag:nas": ["autogroup:admin"],
+    "tag:photos": ["autogroup:admin"],
+    "tag:media": ["autogroup:admin"],
+    "tag:media-share": ["autogroup:admin"],
+    "tag:admin-apps": ["autogroup:admin"],
+    "tag:travel-tv": ["autogroup:admin"]
+  },
+
+  // Allow tag:nas to serve as an exit node without manual console approval
+  "autoApprovers": {
+    "exitNode": ["tag:nas"]
+  },
+
+  // Deny-by-default network grants
+  "grants": [
+    // 1. Admins: full access to NAS and all service sidecars
+    {
+      "src": ["autogroup:admin"],
+      "dst": [
+        "tag:nas",
+        "tag:photos",
+        "tag:media",
+        "tag:media-share",
+        "tag:admin-apps"
+      ],
+      "ip": ["*"]
+    },
+
+    // 2. Admins and travel TV: internet exit-node access only via tag:nas
+    {
+      "src": ["autogroup:admin", "tag:travel-tv"],
+      "dst": ["autogroup:internet"],
+      "via": ["tag:nas"],
+      "ip": ["*"]
+    },
+
+    // 3. Household family: HTTPS only to Immich (tag:photos) and media (tag:media)
+    // Exit-node access (autogroup:internet via tag:nas) is denied by default for group:family
+    {
+      "src": ["group:family"],
+      "dst": ["tag:photos", "tag:media"],
+      "ip": ["tcp:443"]
+    },
+
+    // 4. Travel TV: HTTPS only to media (never Immich, admin apps, or SSH)
+    {
+      "src": ["tag:travel-tv"],
+      "dst": ["tag:media"],
+      "ip": ["tcp:443"]
+    },
+
+    // 5. Remote friends (Node Sharing): HTTPS only to isolated Jellyfin share node
+    {
+      "src": ["autogroup:shared"],
+      "dst": ["tag:media-share"],
+      "ip": ["tcp:443"]
+    }
+  ],
+
+  // Tailscale SSH: admins only, non-root login, interactive re-auth every 12h
+  // autogroup:shared cannot appear in ssh rules and is denied by default
+  "ssh": [
+    {
+      "action": "check",
+      "checkPeriod": "12h",
+      "src": ["autogroup:admin"],
+      "dst": ["tag:nas"],
+      "users": ["autogroup:nonroot"]
+    }
+  ],
+
+  // Automated policy assertions evaluated on every policy save
+  "tests": [
+    {
+      "src": "owner@example.com",
+      "accept": [
+        "tag:nas:22",
+        "tag:photos:443",
+        "tag:media:443",
+        "tag:admin-apps:443"
+      ]
+    },
+    {
+      "src": "family@example.com",
+      "proto": "tcp",
+      "accept": [
+        "tag:photos:443",
+        "tag:media:443"
+      ],
+      "deny": [
+        "tag:nas:22",
+        "tag:nas:443",
+        "tag:admin-apps:443",
+        "tag:admin-apps:8989",
+        "tag:media-share:443"
+      ]
+    },
+    {
+      "src": "tag:travel-tv",
+      "proto": "tcp",
+      "accept": [
+        "tag:media:443"
+      ],
+      "deny": [
+        "tag:photos:443",
+        "tag:nas:22",
+        "tag:admin-apps:443",
+        "tag:media-share:443"
+      ]
+    }
+  ],
+
+  "sshTests": [
+    {
+      "src": "owner@example.com",
+      "dst": ["tag:nas"],
+      "check": ["autogroup:nonroot"],
+      "deny": ["root"]
+    },
+    {
+      "src": "family@example.com",
+      "dst": ["tag:nas"],
+      "deny": ["autogroup:nonroot", "root"]
+    }
+  ]
+}
