@@ -177,6 +177,13 @@
           secretsModule = ./modules/secrets.nix;
           backupsModule = ./modules/backups.nix;
         };
+
+        vm-torrent-vpn = import ./tests/vm-torrent-vpn.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          vpnNetnsModule = ./modules/vpn-netns.nix;
+          torrentStackModule = ./modules/torrent-stack.nix;
+        };
       };
     };
 }
