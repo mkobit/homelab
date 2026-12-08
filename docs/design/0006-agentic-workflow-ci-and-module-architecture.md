@@ -23,6 +23,7 @@ Prioritize security (`#1`), durability (`#1.5`), low idle power and acoustics, a
 - Reject placeholder `networking.hostId = "deadbeef"` or `homelab.storage.bootDevice == null` in production host builds using NixOS `assertions`.
 - Ensure NVMe database-tier snapshot or backup coverage before offsite `restic` runs.
 - Use atomic dumps (`pg_dump -Fc` or `sqlite3 .backup`) to capture database state before upload.
+- Keep local service and host logs bounded and rotating (limited durability) and exclude log stores from `BR-05` offsite backups.
 
 ### Power and acoustics
 
@@ -59,6 +60,7 @@ Keep `bd` issues scoped and unambiguous so agents do not guess design choices or
 - Place option declarations alongside the module logic that consumes them; omit speculative empty option skeletons.
 - Use `lib.mkDefault` only for VM or hardware override seams, never for `BR-01` or `BR-02` security controls.
 - Centralize network topology constants (interfaces, bridge CIDRs, and control socket paths) in typed Nix options.
+- Expose an explicit per-service `enable` toggle on every homelab service module (media, torrent/`*arr`, Immich, music, ebooks, observability, alerting) so any single service can be disabled quickly without disrupting other services.
 
 ## Fast, cached, functional CI
 
