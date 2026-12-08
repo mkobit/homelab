@@ -258,6 +258,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Killswitch blocks egress and leak-check fails when WireGuard is down"):
         nas.succeed("systemctl stop wg-netns.service")
+        nas.fail("ip -n vpn link show dev wg0")
         nas.fail(f"ip netns exec vpn nc -z -w 2 {peer_wan_ip} 9999")
         nas.succeed(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999 || true")
 
