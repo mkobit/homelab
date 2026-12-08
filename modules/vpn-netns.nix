@@ -193,7 +193,7 @@ in
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = netnsUpScript;
-          ExecStop = "${pkgs.iproute2}/bin/ip netns del ${cfg.namespace} || true";
+          ExecStop = "-${pkgs.iproute2}/bin/ip netns del ${cfg.namespace}";
         };
       };
 
@@ -214,7 +214,7 @@ in
           RemainAfterExit = true;
           ExecStart = wgUpScript;
           ExecStartPost = wgVerifyScript;
-          ExecStop = "${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName} || true";
+          ExecStop = "-${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName}";
         };
       };
     }
