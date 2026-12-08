@@ -52,6 +52,7 @@
         firewall = ./modules/firewall.nix;
         tailscale = ./modules/tailscale.nix;
         tailscale-sidecar = ./modules/tailscale-sidecar.nix;
+        torrent-stack = ./modules/torrent-stack.nix;
       };
 
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {

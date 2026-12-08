@@ -1,0 +1,375 @@
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfg = config.homelab.torrentStack;
+  vpnCfg = config.homelab.vpnNetns;
+  vpnNs = vpnCfg.namespace;
+  netnsPath = "/run/netns/${vpnNs}";
+  resolvConfPath = "/etc/netns/${vpnNs}/resolv.conf";
+
+  vpnNeeded = cfg.qbittorrent.enable || (cfg.prowlarr.enable && cfg.prowlarr.useVpnNamespace);
+
+  defaultDataRoot =
+    if (config.homelab.storage.dataPoolMountpoint or null) != null then
+      "${config.homelab.storage.dataPoolMountpoint}/media"
+    else
+      "/var/lib/media";
+
+  mkServiceOptions =
+    {
+      description,
+      defaultImage,
+      defaultPort,
+      extra ? { },
+    }:
+    {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable ${description}.";
+      };
+
+      port = lib.mkOption {
+        type = lib.types.port;
+        default = defaultPort;
+        description = "WebUI/API port for ${description}.";
+      };
+
+      environmentFiles = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Runtime environment files (for example SOPS-decrypted /run/secrets/* paths, never /nix/store).";
+      };
+    }
+    // lib.setAttrByPath [ "image" ] (
+      lib.mkOption {
+        type = lib.types.str;
+        default = defaultImage;
+        description = "Pinned OCI container image for ${description} (never :latest).";
+      }
+    )
+    // extra;
+
+  commonEnv = {
+    PUID = toString cfg.puid;
+    PGID = toString cfg.pgid;
+    TZ = cfg.timezone;
+  };
+
+  allEnvFiles =
+    lib.optionals cfg.qbittorrent.enable cfg.qbittorrent.environmentFiles
+    ++ lib.optionals cfg.prowlarr.enable cfg.prowlarr.environmentFiles
+    ++ lib.optionals cfg.radarr.enable cfg.radarr.environmentFiles
+    ++ lib.optionals cfg.sonarr.enable cfg.sonarr.environmentFiles
+    ++ lib.optionals cfg.lidarr.enable cfg.lidarr.environmentFiles
+    ++ lib.optionals cfg.bazarr.enable cfg.bazarr.environmentFiles;
+
+  mkArrContainer =
+    name: svcCfg: mediaSubdir:
+    lib.optionalAttrs svcCfg.enable {
+      ${name} = {
+        inherit (svcCfg) image environmentFiles;
+        ports = [ "127.0.0.1:${toString svcCfg.port}:${toString svcCfg.port}" ];
+        environment = commonEnv;
+        volumes = [
+          "${cfg.configRoot}/${name}:/config"
+          "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
+          "${cfg.dataRoot}/downloads:/data/downloads"
+        ];
+      };
+    };
+
+  prowlarrInVpn = cfg.prowlarr.enable && cfg.prowlarr.useVpnNamespace;
+in
+{
+  options.homelab.torrentStack = {
+    enable = lib.mkEnableOption "torrent and *arr OCI container stack wired to vpn-netns";
+
+    puid = lib.mkOption {
+      type = lib.types.int;
+      default = 1000;
+      description = "Numeric UID passed to OCI containers via PUID.";
+    };
+
+    pgid = lib.mkOption {
+      type = lib.types.int;
+      default = 1000;
+      description = "Numeric GID passed to OCI containers via PGID.";
+    };
+
+    timezone = lib.mkOption {
+      type = lib.types.str;
+      default = "UTC";
+      description = "Timezone passed to OCI containers via TZ.";
+    };
+
+    configRoot = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/torrent-stack";
+      description = "Host directory holding per-service /config state.";
+    };
+
+    dataRoot = lib.mkOption {
+      type = lib.types.str;
+      default = defaultDataRoot;
+      description = "Host media and downloads root shared for atomic hardlinks.";
+    };
+
+    tailscaleAdmin = {
+      tag = lib.mkOption {
+        type = lib.types.str;
+        default = "tag:admin-apps";
+        description = "Tailscale node tag used to expose admin UIs strictly to autogroup:admin (ADR 0005).";
+      };
+
+      allowedGroups = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ "autogroup:admin" ];
+        description = "Tailscale groups permitted to access torrent and *arr UIs (must stay autogroup:admin only).";
+      };
+    };
+
+    leakCheck = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Run periodic BR-02 IP leak checks against the VPN namespace.";
+      };
+
+      ipCheckUrl = lib.mkOption {
+        type = lib.types.str;
+        default = "https://api.ipify.org";
+        description = "HTTPS endpoint returning the caller's public IPv4 address.";
+      };
+
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "15m";
+        description = "Systemd timer interval for periodic VPN IP leak checks.";
+      };
+    };
+
+    qbittorrent = mkServiceOptions {
+      description = "qBittorrent (isolated in netns/vpn)";
+      defaultImage = "lscr.io/linuxserver/qbittorrent:5.1.0";
+      defaultPort = 8080;
+    };
+
+    prowlarr = mkServiceOptions {
+      description = "Prowlarr indexer manager";
+      defaultImage = "lscr.io/linuxserver/prowlarr:1.36.2";
+      defaultPort = 9696;
+      extra = {
+        useVpnNamespace = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Run Prowlarr inside the BR-02 VPN namespace; set false to test outside VPN on 127.0.0.1.";
+        };
+
+        controlSocketPath = lib.mkOption {
+          type = lib.types.str;
+          default = "/run/prowlarr-control/webui.sock";
+          description = "Unix domain socket path bridging Prowlarr when running inside netns/vpn.";
+        };
+      };
+    };
+
+    radarr = mkServiceOptions {
+      description = "Radarr movie manager";
+      defaultImage = "lscr.io/linuxserver/radarr:5.23.3";
+      defaultPort = 7878;
+    };
+
+    sonarr = mkServiceOptions {
+      description = "Sonarr TV manager";
+      defaultImage = "lscr.io/linuxserver/sonarr:4.0.14";
+      defaultPort = 8989;
+    };
+
+    lidarr = mkServiceOptions {
+      description = "Lidarr music manager";
+      defaultImage = "lscr.io/linuxserver/lidarr:2.11.2";
+      defaultPort = 8686;
+    };
+
+    bazarr = mkServiceOptions {
+      description = "Bazarr subtitle manager";
+      defaultImage = "lscr.io/linuxserver/bazarr:1.5.2";
+      defaultPort = 6767;
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !vpnNeeded || vpnCfg.enable;
+        message = "homelab.vpnNetns.enable must be true when qBittorrent or VPN-isolated Prowlarr is enabled (BR-02).";
+      }
+      {
+        assertion =
+          !vpnNeeded
+          || vpnCfg.configFile == null
+          || !(lib.hasPrefix "/nix/store" (toString vpnCfg.configFile));
+        message = "homelab.vpnNetns.configFile must not reference a /nix/store path (BR-03).";
+      }
+      {
+        assertion = config.networking.firewall.filterForward;
+        message = "networking.firewall.filterForward must be true to prevent container DNAT bypasses (BR-01, SEC-02).";
+      }
+      {
+        assertion = cfg.tailscaleAdmin.allowedGroups == [ "autogroup:admin" ];
+        message = "homelab.torrentStack.tailscaleAdmin.allowedGroups must remain strictly [ \"autogroup:admin\" ] (ADR 0005).";
+      }
+      {
+        assertion = !(builtins.any (p: lib.hasPrefix "/nix/store" (toString p)) allEnvFiles);
+        message = "torrentStack environmentFiles must not reference /nix/store paths (BR-03).";
+      }
+    ];
+
+    virtualisation = {
+      podman.enable = lib.mkDefault true;
+      oci-containers = {
+        backend = lib.mkDefault "podman";
+        containers =
+          lib.optionalAttrs cfg.qbittorrent.enable {
+            qbittorrent = {
+              inherit (cfg.qbittorrent) image environmentFiles;
+              environment = commonEnv // {
+                WEBUI_PORT = toString cfg.qbittorrent.port;
+              };
+              volumes = [
+                "${cfg.configRoot}/qbittorrent:/config"
+                "${cfg.dataRoot}/downloads:/data/downloads"
+                "${resolvConfPath}:/etc/resolv.conf:ro"
+              ];
+              extraOptions = [
+                "--network=ns:${netnsPath}"
+                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+              ];
+            };
+          }
+          // lib.optionalAttrs cfg.prowlarr.enable {
+            prowlarr =
+              if cfg.prowlarr.useVpnNamespace then
+                {
+                  inherit (cfg.prowlarr) image environmentFiles;
+                  environment = commonEnv;
+                  volumes = [
+                    "${cfg.configRoot}/prowlarr:/config"
+                    "${resolvConfPath}:/etc/resolv.conf:ro"
+                  ];
+                  extraOptions = [
+                    "--network=ns:${netnsPath}"
+                    "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+                  ];
+                }
+              else
+                {
+                  inherit (cfg.prowlarr) image environmentFiles;
+                  ports = [ "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}" ];
+                  environment = commonEnv;
+                  volumes = [
+                    "${cfg.configRoot}/prowlarr:/config"
+                  ];
+                };
+          }
+          // mkArrContainer "radarr" cfg.radarr "movies"
+          // mkArrContainer "sonarr" cfg.sonarr "tv"
+          // mkArrContainer "lidarr" cfg.lidarr "music"
+          // mkArrContainer "bazarr" cfg.bazarr "subtitles";
+      };
+    };
+
+    systemd = {
+      services =
+        lib.optionalAttrs cfg.qbittorrent.enable {
+          podman-qbittorrent = {
+            bindsTo = [ "wg-netns.service" ];
+            requires = [ "wg-netns.service" ];
+            after = [ "wg-netns.service" ];
+          };
+        }
+        // lib.optionalAttrs prowlarrInVpn {
+          podman-prowlarr = {
+            bindsTo = [ "wg-netns.service" ];
+            requires = [ "wg-netns.service" ];
+            after = [ "wg-netns.service" ];
+          };
+
+          prowlarr-control-proxy = {
+            description = "Unix socket proxy to Prowlarr WebUI inside netns/${vpnNs}";
+            bindsTo = [ "wg-netns.service" ];
+            requires = [
+              "wg-netns.service"
+              "prowlarr-control-proxy.socket"
+            ];
+            after = [
+              "wg-netns.service"
+              "prowlarr-control-proxy.socket"
+            ];
+            serviceConfig = {
+              NetworkNamespacePath = netnsPath;
+              ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.prowlarr.port}";
+              PrivateTmp = true;
+              NoNewPrivileges = true;
+              ProtectSystem = "strict";
+              ProtectHome = true;
+            };
+          };
+        }
+        // lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {
+          vpn-ip-leak-check = {
+            description = "Verify BR-02 VPN namespace isolation and external exit IP";
+            bindsTo = [ "wg-netns.service" ];
+            requires = [ "wg-netns.service" ];
+            after = [ "wg-netns.service" ];
+            environment = {
+              VPN_NAMESPACE = vpnNs;
+              VPN_INTERFACE = vpnCfg.interfaceName;
+              VPN_RESOLV_CONF = resolvConfPath;
+              IP_CHECK_URL = cfg.leakCheck.ipCheckUrl;
+              IP_BIN = "${pkgs.iproute2}/bin/ip";
+              CURL_BIN = "${pkgs.curl}/bin/curl";
+              SYSCTL_BIN = "${pkgs.procps}/bin/sysctl";
+            };
+            serviceConfig = {
+              Type = "oneshot";
+              ExecStart = "${pkgs.bash}/bin/bash ${../scripts/vpn/check-ip-leak.sh}";
+            };
+          };
+        };
+
+      sockets = lib.optionalAttrs prowlarrInVpn {
+        prowlarr-control-proxy = {
+          description = "Control-plane Unix socket for *arr/admin access to Prowlarr inside netns/${vpnNs}";
+          wantedBy = [ "sockets.target" ];
+          socketConfig = {
+            ListenStream = cfg.prowlarr.controlSocketPath;
+            SocketMode = "0660";
+            SocketUser = "root";
+            SocketGroup = vpnCfg.controlProxy.socketGroup;
+            DirectoryMode = "0750";
+            RemoveOnStop = true;
+          };
+        };
+      };
+
+      timers = lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {
+        vpn-ip-leak-check = {
+          description = "Periodic BR-02 VPN namespace IP leak check";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "2m";
+            OnUnitActiveSec = cfg.leakCheck.interval;
+            Persistent = true;
+          };
+        };
+      };
+    };
+  };
+}
