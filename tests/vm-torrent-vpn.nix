@@ -221,12 +221,14 @@ pkgs.testers.runNixOSTest {
             assert "wg-netns.service" in binds_to, (
                 f"Expected wg-netns.service in {unit} BindsTo, got: {binds_to!r}"
             )
-            unit_cat = nas.succeed(f"systemctl cat {unit}")
-            assert "--network=ns:/run/netns/vpn" in unit_cat, (
-                f"Expected --network=ns:/run/netns/vpn in {unit}"
+            exec_start = nas.succeed(f"systemctl show -p ExecStart --value {unit}")
+            exec_path = exec_start.split("path=")[1].split()[0].rstrip(";")
+            unit_script = nas.succeed(f"cat {exec_path}")
+            assert "--network=ns:/run/netns/vpn" in unit_script, (
+                f"Expected --network=ns:/run/netns/vpn in {unit} ({exec_path})"
             )
-            assert "--sysctl=net.ipv6.conf.all.disable_ipv6=1" in unit_cat, (
-                f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit}"
+            assert "--sysctl=net.ipv6.conf.all.disable_ipv6=1" in unit_script, (
+                f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit} ({exec_path})"
             )
 
         nas.succeed("systemctl is-active --quiet prowlarr-control-proxy.socket")
