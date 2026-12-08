@@ -71,8 +71,35 @@ Use `openshell` with a Nix sandbox image as an alternative to raw `docker run` m
 - Copy only the needed repository files into the sandbox workspace, or run `nix flake check --no-build` inside the sandbox.
 - Export only reviewed `flake.lock` changes back to your working tree.
 
+## Local QEMU VM harness
+
+Use the `nas-vm` profile in [hosts/nas-vm/default.nix](../hosts/nas-vm/default.nix) to test the NAS configuration locally without hardware or secrets.
+The VM mounts `/var/lib/media` as `tmpfs`, enables automatic `root` login on the serial console, and starts a loopback-only mock Tailscale sidecar (`smoke`).
+
+Evaluate, build, and start the VM:
+
+```bash
+nix eval .#packages.x86_64-linux.nas-vm.drvPath
+nix build .#nas-vm
+nix run .#nas-vm
+```
+
+Run these commands inside the VM console to verify runtime state:
+
+- Check Podman availability: `podman --version`
+- Check firewall rules (`41641` open, `8096` closed): `nft list ruleset`
+- Check `tmpfs` storage mount: `findmnt -n -o FSTYPE /var/lib/media`
+- Check mock sidecar service and socket: `systemctl status tailscale-sidecar-smoke.service` and `test -S /run/tailscale-sidecar-smoke/tailscaled.sock`
+
+Run the automated VM verification test:
+
+```bash
+nix build .#checks.x86_64-linux.vm-harness --print-build-logs
+```
+
 ## Related files
 
 - [flake.nix](../flake.nix) defines NixOS configurations, devShell packages, and flake checks.
 - [hosts/nas/default.nix](../hosts/nas/default.nix) defines the base NAS host configuration.
+- [hosts/nas-vm/default.nix](../hosts/nas-vm/default.nix) defines the local QEMU VM profile.
 - [docs/design/README.md](design/README.md) lists the architecture decision records.

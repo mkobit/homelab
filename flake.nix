@@ -55,9 +55,26 @@
         torrent-stack = ./modules/torrent-stack.nix;
       };
 
-      nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
-        inherit system;
-        modules = nasModules;
+      nixosConfigurations = {
+        nas = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = nasModules;
+        };
+
+        nas-vm = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = nasModules ++ [
+            ./modules/tailscale-sidecar.nix
+            ./hosts/nas-vm
+          ];
+        };
+      };
+
+      packages.${system}.nas-vm = self.nixosConfigurations.nas-vm.config.system.build.vm;
+
+      apps.${system}.nas-vm = {
+        type = "app";
+        program = "${self.packages.${system}.nas-vm}/bin/run-nas-vm-vm";
       };
 
       checks.${system} = {
@@ -146,6 +163,12 @@
           firewallModule = ./modules/firewall.nix;
           tailscaleModule = ./modules/tailscale.nix;
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+        };
+
+        vm-harness = import ./tests/vm-harness.nix {
+          inherit pkgs nasModules;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          nasVmModule = ./hosts/nas-vm;
         };
 
         vm-backup-restore = import ./tests/vm-backup-restore.nix {
