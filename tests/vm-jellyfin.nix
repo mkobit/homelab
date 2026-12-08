@@ -50,8 +50,10 @@ pkgs.testers.runNixOSTest {
     nas.wait_for_unit("multi-user.target")
     nas_disabled.wait_for_unit("multi-user.target")
 
-    # Verify podman-jellyfin.service unit definition without pulling the OCI image.
-    jellyfin_unit = nas.succeed("systemctl cat podman-jellyfin.service")
+    # Verify podman-jellyfin.service ExecStart script without pulling the OCI image.
+    exec_start = nas.succeed("systemctl show -p ExecStart --value podman-jellyfin.service")
+    exec_path = exec_start.split("path=")[1].split()[0].rstrip(";")
+    jellyfin_unit = nas.succeed(f"cat {exec_path}")
     assert "127.0.0.1:8096:8096" in jellyfin_unit, "Expected loopback port binding 127.0.0.1:8096:8096"
     assert ":/data" in jellyfin_unit, "Expected unified media hardlink mount :/data"
     assert "ghcr.io/jellyfin/jellyfin:10.10.7" in jellyfin_unit, "Expected pinned Jellyfin image tag"
