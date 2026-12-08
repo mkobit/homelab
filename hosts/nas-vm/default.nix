@@ -15,15 +15,16 @@
     diskSize = lib.mkDefault 4096;
   };
 
-  # Mock tmpfs media storage so local VM runs need zero hardware device paths.
-  fileSystems."/var/lib/media" = {
-    device = "tmpfs";
-    fsType = "tmpfs";
-    options = [
-      "mode=0755"
-      "size=512M"
-    ];
-  };
+  # Mock tmpfs media storage so local VM runs and NixOS VM tests need zero hardware device paths.
+  systemd.mounts = [
+    {
+      what = "tmpfs";
+      where = "/var/lib/media";
+      type = "tmpfs";
+      options = "mode=0755,size=512M";
+      wantedBy = [ "local-fs.target" ];
+    }
+  ];
 
   systemd.tmpfiles.rules = [
     "d /var/lib/media/movies 0755 root root -"
