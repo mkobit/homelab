@@ -265,6 +265,13 @@ pkgs.testers.runNixOSTest {
         leaked_packets = sum_nft_counters(counters)
         assert leaked_packets == 0, f"Expected 0 leaked WAN packets, observed {leaked_packets}"
 
-        nas.fail("systemctl start vpn-ip-leak-check.service")
+        # Run check-ip-leak.sh directly because vpn-ip-leak-check.service has Requires=wg-netns.service.
+        nas.fail(
+            "IP_CHECK_URL=http://192.168.2.1:8081/ip "
+            "VPN_NAMESPACE=vpn "
+            "VPN_INTERFACE=wg0 "
+            "VPN_RESOLV_CONF=/etc/netns/vpn/resolv.conf "
+            "bash ${../scripts/vpn/check-ip-leak.sh}"
+        )
   '';
 }
