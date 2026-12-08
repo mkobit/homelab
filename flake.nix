@@ -50,6 +50,7 @@
       nixosModules = {
         backups = ./modules/backups.nix;
         firewall = ./modules/firewall.nix;
+        jellyfin = ./modules/jellyfin.nix;
         tailscale = ./modules/tailscale.nix;
         tailscale-sidecar = ./modules/tailscale-sidecar.nix;
         torrent-stack = ./modules/torrent-stack.nix;
@@ -183,6 +184,14 @@
           firewallModule = ./modules/firewall.nix;
           vpnNetnsModule = ./modules/vpn-netns.nix;
           torrentStackModule = ./modules/torrent-stack.nix;
+        };
+
+        vm-jellyfin = import ./tests/vm-jellyfin.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleModule = ./modules/tailscale.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          jellyfinModule = ./modules/jellyfin.nix;
         };
       };
     };
