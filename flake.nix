@@ -51,6 +51,7 @@
         backups = ./modules/backups.nix;
         firewall = ./modules/firewall.nix;
         tailscale = ./modules/tailscale.nix;
+        tailscale-sidecar = ./modules/tailscale-sidecar.nix;
       };
 
       nixosConfigurations.nas = nixpkgs.lib.nixosSystem {
@@ -137,6 +138,13 @@
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
           tailscaleModule = ./modules/tailscale.nix;
+        };
+
+        vm-tailscale-sidecar = import ./tests/vm-tailscale-sidecar.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleModule = ./modules/tailscale.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
         };
 
         vm-backup-restore = import ./tests/vm-backup-restore.nix {
