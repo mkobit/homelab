@@ -19,6 +19,8 @@ let
     "/movies"
     "/tv"
     "/downloads"
+    "/subtitles"
+    "/bazarr"
   ];
 
   isForbiddenPath =
@@ -155,6 +157,10 @@ in
         "**/media/**"
         "**/downloads"
         "**/downloads/**"
+        "**/subtitles"
+        "**/subtitles/**"
+        "/var/lib/bazarr"
+        "/var/lib/bazarr/**"
         "**/thumbs"
         "**/thumbs/**"
         "**/encoded-video"
@@ -253,7 +259,7 @@ in
       }
       {
         assertion = !(builtins.any isForbiddenPath cfg.paths);
-        message = "homelab.backups.paths must not include replaceable media or download roots (/media, /movies, /tv, /downloads) (BR-05)";
+        message = "homelab.backups.paths must not include replaceable media or download roots (/media, /movies, /tv, /downloads, /subtitles, /bazarr) (BR-05)";
       }
       {
         assertion = (cfg.repository != null) != (cfg.repositoryFile != null);
