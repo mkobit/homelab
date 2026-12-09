@@ -11,6 +11,7 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0005](0005-network-security-verification.md) | Network security verification and hardening | Accepted | `BR-01`, `BR-02` |
 | [0006](0006-agentic-workflow-ci-and-module-architecture.md) | Agentic workflow, CI, and module architecture | Accepted | `BR-01`–`BR-07` |
 | [0007](0007-alerting-and-notifications.md) | Failure alerting and notifications | Proposed | `BR-01`–`BR-07` |
+| [0008](0008-observability-and-logging.md) | Observability, metrics, rotating logs, and admin dashboard | Proposed | `BR-01`–`BR-07` |
 
 ## Related guides
 
