@@ -15,6 +15,7 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0009](0009-immich-photos.md) | Immich multi-user photos, migration, backup, and ML architecture | Proposed | `BR-01`–`BR-07` |
 | [0010](0010-music-spotify-and-ai-curation.md) | Music server, Spotify wishlist importer, and AI curation | Proposed | `BR-01`–`BR-07` |
 | [0012](0012-home-assistant.md) | Home Assistant deployment, LAN/IoT isolation, and backup architecture | Proposed | `BR-01`–`BR-07` |
+| [0013](0013-supply-chain-security.md) | Supply-chain security, pinning, and update policy | Proposed | `BR-01`–`BR-07` |
 
 ## Related guides
 
