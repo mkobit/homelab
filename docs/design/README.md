@@ -12,6 +12,8 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0006](0006-agentic-workflow-ci-and-module-architecture.md) | Agentic workflow, CI, and module architecture | Accepted | `BR-01`–`BR-07` |
 | [0007](0007-alerting-and-notifications.md) | Failure alerting and notifications | Proposed | `BR-01`–`BR-07` |
 | [0008](0008-observability-and-logging.md) | Observability, metrics, rotating logs, and admin dashboard | Proposed | `BR-01`–`BR-07` |
+| [0009](0009-immich-photos.md) | Immich multi-user photos, migration, backup, and ML architecture | Proposed | `BR-01`–`BR-07` |
+| [0010](0010-music-spotify-and-ai-curation.md) | Music server, Spotify wishlist importer, and AI curation | Proposed | `BR-01`–`BR-07` |
 | [0012](0012-home-assistant.md) | Home Assistant deployment, LAN/IoT isolation, and backup architecture | Proposed | `BR-01`–`BR-07` |
 
 ## Related guides
