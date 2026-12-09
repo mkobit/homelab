@@ -94,6 +94,7 @@ jobs:
             .#checks.x86_64-linux.vm-tailscale-sidecar \
             .#checks.x86_64-linux.vm-harness \
             .#checks.x86_64-linux.vm-jellyfin \
+            .#checks.x86_64-linux.vm-bazarr \
             .#checks.x86_64-linux.vm-backup-restore \
             .#checks.x86_64-linux.vm-torrent-vpn \
             --print-build-logs

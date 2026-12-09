@@ -49,6 +49,7 @@
 
       nixosModules = {
         backups = ./modules/backups.nix;
+        bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
         jellyfin = ./modules/jellyfin.nix;
         tailscale = ./modules/tailscale.nix;
@@ -192,6 +193,16 @@
           tailscaleModule = ./modules/tailscale.nix;
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           jellyfinModule = ./modules/jellyfin.nix;
+        };
+
+        vm-bazarr = import ./tests/vm-bazarr.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleModule = ./modules/tailscale.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          backupsModule = ./modules/backups.nix;
+          jellyfinModule = ./modules/jellyfin.nix;
+          bazarrModule = ./modules/bazarr.nix;
         };
       };
     };
