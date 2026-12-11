@@ -124,8 +124,9 @@ pkgs.testers.runNixOSTest {
             "\"CREATE TABLE assets (id INT PRIMARY KEY, path TEXT); "
             "INSERT INTO assets VALUES (1, '/tank/photos/vacation.jpg');\""
         )
-        nas.succeed("mkdir -p /tank/photos/thumbs /tank/photos/encoded-video /tank/music/temp-cache /tank/documents /tank/media/movies")
+        nas.succeed("mkdir -p /tank/photos/canary /tank/photos/thumbs /tank/photos/encoded-video /tank/music/temp-cache /tank/documents /tank/media/movies")
         nas.succeed("printf 'irreplaceable-photo-bytes\n' > /tank/photos/vacation.jpg")
+        nas.succeed("printf 'canary-sample-bytes\n' > /tank/photos/canary/sample.jpg")
         nas.succeed("printf 'irreplaceable-music-bytes\n' > /tank/music/track.flac")
         nas.succeed("printf 'irreplaceable-doc-bytes\n' > /tank/documents/tax-2025.pdf")
         nas.succeed("printf 'regenerable-thumb\n' > /tank/photos/thumbs/thumb1.webp")
@@ -163,20 +164,27 @@ pkgs.testers.runNixOSTest {
         ):
             assert excluded not in snapshot_files, f"Unexpected excluded file {excluded} in snapshot"
 
-    with subtest("BR-07: partial restore drill restores sample files and verifies DB dump integrity"):
+    with subtest("BR-07: partial restore drill restores canary sample and verifies DB dump integrity"):
         nas.succeed(
             "RESTIC_REPOSITORY=/var/lib/restic-repo "
             "RESTIC_PASSWORD_FILE=/run/secrets/restic-password "
-            "SAMPLE_INCLUDE_PATH=/tank/photos "
             "DB_DUMP_INCLUDE_PATH=/var/backups/db/immich.dump "
             "RESTORE_TARGET_DIR=/tmp/restore-drill "
             "${pkgs.bash}/bin/bash ${../scripts/backup/restic-restore-drill.sh}"
         )
-        restored_photo = nas.succeed("cat /tmp/restore-drill/tank/photos/vacation.jpg").strip()
-        assert restored_photo == "irreplaceable-photo-bytes", (
-            f"Unexpected restored photo content: {restored_photo!r}"
+        restored_sample = nas.succeed("cat /tmp/restore-drill/tank/photos/canary/sample.jpg").strip()
+        assert restored_sample == "canary-sample-bytes", (
+            f"Unexpected restored canary sample content: {restored_sample!r}"
         )
         dump_list = nas.succeed("pg_restore --list /tmp/restore-drill/var/backups/db/immich.dump")
         assert "assets" in dump_list, f"Expected assets table in pg_restore --list output: {dump_list}"
+        nas.fail(
+            "RESTIC_REPOSITORY=/var/lib/restic-repo "
+            "RESTIC_PASSWORD_FILE=/run/secrets/restic-password "
+            "MAX_SAMPLE_BYTES=5 "
+            "DB_DUMP_INCLUDE_PATH=/var/backups/db/immich.dump "
+            "RESTORE_TARGET_DIR=/tmp/restore-drill-cap "
+            "${pkgs.bash}/bin/bash ${../scripts/backup/restic-restore-drill.sh}"
+        )
   '';
 }
