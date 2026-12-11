@@ -6,26 +6,31 @@ on:
       - main
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fast-checks:
     name: Fast flake checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v30
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
         with:
-          enable-flakes: true
-          extra_nix_config: access-tokens = github.com=${{ github.token }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
 
       - name: Show flake outputs
         run: nix flake show
@@ -51,6 +56,8 @@ jobs:
     name: VM security and smoke tests
     needs: fast-checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Free disk space on runner
         run: |
@@ -61,22 +68,27 @@ jobs:
             /opt/hostedtoolcache/CodeQL
 
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v30
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
         with:
-          enable-flakes: true
-          extra_nix_config: access-tokens = github.com=${{ github.token }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
 
       - name: Cache Nix store
-        uses: nix-community/cache-nix-action@v1
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
-          key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', '**/*.nix') }}
-          restore-keys: |
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', '**/*.nix') }}
+          restore-prefixes-first-match: |
             nix-${{ runner.os }}-
-          linux-gc-enabled: true
-          linux-max-store-size: 5000000000
+          # Save only on main pushes to prevent pull-request cache poisoning.
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          gc-max-store-size-linux: 5000000000
 
       - name: Enable KVM device permissions if available
         run: |
