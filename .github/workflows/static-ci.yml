@@ -9,84 +9,155 @@ on:
       - main
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gitleaks:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
 
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: nix develop -c gitleaks detect --source . --redact --verbose
 
   sops-guard:
     name: SOPS guard
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v30
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
         with:
-          enable-flakes: true
-          extra_nix_config: access-tokens = github.com=${{ github.token }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
 
       - name: Run SOPS guard
-        run: nix shell nixpkgs#sops -c bash scripts/ci/check-sops.sh
+        run: nix develop -c bash scripts/ci/check-sops.sh
 
   shellcheck:
     name: ShellCheck
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
 
       - name: Run ShellCheck on shell scripts
         run: |
-          set -euo pipefail
-          mapfile -d '' files < <(git ls-files -z -- '*.sh' '*.bash')
-          if [[ "${#files[@]}" -eq 0 ]]; then
-            printf 'No shell scripts found.\n'
-            exit 0
-          fi
-          shellcheck "${files[@]}"
+          nix develop -c bash -c '
+            set -euo pipefail
+            mapfile -d "" files < <(git ls-files -z -- "*.sh" "*.bash")
+            if [[ "${#files[@]}" -eq 0 ]]; then
+              printf "No shell scripts found.\n"
+              exit 0
+            fi
+            shellcheck "${files[@]}"
+          '
 
-  actionlint:
-    name: Actionlint
+  workflow-lint:
+    name: Workflow lint (actionlint and zizmor)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - name: Install and run actionlint
+      - name: Install Nix
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
+
+      - name: Run actionlint
+        run: nix develop -c actionlint .github/workflows/*.yml
+
+      - name: Run zizmor
+        run: nix develop -c zizmor --offline --persona pedantic .github/workflows/
+
+  supply-chain-guards:
+    name: Supply-chain guards (impure and mise lock)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Forbid --impure and pull_request_target
         run: |
           set -euo pipefail
-          version="1.7.7"
-          tarball="actionlint_${version}_linux_amd64.tar.gz"
-          sha256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
-          tmp_dir="$(mktemp -d)"
-          trap 'rm -rf "$tmp_dir"' EXIT
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${version}/${tarball}" \
-            -o "${tmp_dir}/${tarball}"
-          printf '%s  %s\n' "$sha256" "${tmp_dir}/${tarball}" | sha256sum -c -
-          tar -xzf "${tmp_dir}/${tarball}" -C "$tmp_dir" actionlint
-          "${tmp_dir}/actionlint" .github/workflows/*.yml
+          if git grep -n -e '--impure' -- '.github/workflows/*.yml' 'scripts/**/*.sh' ':!.github/workflows/static-ci.yml'; then
+            echo "::error::--impure is forbidden in workflows and scripts"
+            exit 1
+          fi
+          if git grep -n -E '^\s*pull_request_target\s*:' -- '.github/workflows/*.yml'; then
+            echo "::error::pull_request_target is forbidden in workflows"
+            exit 1
+          fi
+
+      - name: Verify mise lock
+        run: |
+          set -euo pipefail
+          if [[ -f .mise/config.toml ]]; then
+            grep -Eq '^locked[[:space:]]*=[[:space:]]*true' .mise/config.toml
+            test -f .mise/mise.lock
+          fi
 
   tailscale-acl:
     name: Tailscale ACL policy
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Run Tailscale ACL unit tests
         run: bash scripts/ci/test-tailscale-acl.sh

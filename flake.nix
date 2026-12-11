@@ -41,6 +41,9 @@
           age
           shellcheck
           bats
+          actionlint
+          zizmor
+          gitleaks
           nixfmt
           statix
           deadnix
