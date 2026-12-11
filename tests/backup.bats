@@ -61,10 +61,17 @@ EOF
 #!/usr/bin/env bash
 printf 'restic %s\n' "$*" >> "$CALLS_LOG"
 target=""
+sample_include=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --target)
             target="$2"
+            shift 2
+            ;;
+        --include)
+            if [[ -z "$sample_include" ]]; then
+                sample_include="$2"
+            fi
             shift 2
             ;;
         *)
@@ -76,8 +83,9 @@ if [[ "${MOCK_RESTIC_FAIL:-0}" -eq 1 ]]; then
     exit 1
 fi
 if [[ -n "$target" ]]; then
-    mkdir -p "${target}/photos"
-    printf 'sample-image-bytes\n' > "${target}/photos/sample.jpg"
+    sample_dir="${target}/${sample_include#/}"
+    mkdir -p "$sample_dir"
+    printf 'sample-image-bytes\n' > "${sample_dir}/sample.jpg"
     if [[ "${MOCK_RESTIC_OMIT_DUMP:-0}" -ne 1 ]]; then
         mkdir -p "${target}/var/backups/db"
         printf 'pg-custom-dump-bytes\n' > "${target}/var/backups/db/immich.dump"
@@ -131,9 +139,22 @@ teardown() {
 @test "restic-restore-drill.sh succeeds when sample files and valid DB dump are restored" {
     run "$DRILL_SCRIPT"
     [ "$status" -eq 0 ]
-    [ -f "${RESTORE_DIR}/photos/sample.jpg" ]
+    [ -f "${RESTORE_DIR}/tank/photos/canary/sample.jpg" ]
     [ -f "${RESTORE_DIR}/var/backups/db/immich.dump" ]
+    grep -Fq -- "--include /tank/photos/canary" "$CALLS_LOG"
     grep -Fxq "pg_restore --list ${RESTORE_DIR}/var/backups/db/immich.dump" "$CALLS_LOG"
+}
+
+@test "restic-restore-drill.sh fails when SAMPLE_INCLUDE_PATH is empty" {
+    SAMPLE_INCLUDE_PATH="" run "$DRILL_SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"must not be empty"* ]]
+}
+
+@test "restic-restore-drill.sh fails when restored sample exceeds MAX_SAMPLE_BYTES" {
+    MAX_SAMPLE_BYTES=5 run "$DRILL_SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"exceeds size cap"* ]]
 }
 
 @test "restic-restore-drill.sh fails when restored DB dump is missing" {

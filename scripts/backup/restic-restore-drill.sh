@@ -7,9 +7,10 @@ RESTIC_BIN="${RESTIC_BIN:-restic}"
 PG_RESTORE_BIN="${PG_RESTORE_BIN:-pg_restore}"
 
 SNAPSHOT_ID="${SNAPSHOT_ID:-latest}"
-SAMPLE_INCLUDE_PATH="${SAMPLE_INCLUDE_PATH:-/photos}"
+SAMPLE_INCLUDE_PATH="${SAMPLE_INCLUDE_PATH-/tank/photos/canary}"
 DB_DUMP_INCLUDE_PATH="${DB_DUMP_INCLUDE_PATH:-/var/backups/db/immich.dump}"
 RESTORE_TARGET_DIR="${RESTORE_TARGET_DIR:-}"
+MAX_SAMPLE_BYTES="${MAX_SAMPLE_BYTES:-104857600}"
 
 CREATED_TEMP_DIR=0
 
@@ -38,6 +39,14 @@ cleanup() {
 main() {
     require_cmd "$RESTIC_BIN"
     require_cmd "$PG_RESTORE_BIN"
+
+    if [[ -z "$SAMPLE_INCLUDE_PATH" ]]; then
+        die "SAMPLE_INCLUDE_PATH must not be empty"
+    fi
+
+    if [[ ! "$MAX_SAMPLE_BYTES" =~ ^[0-9]+$ ]] || [[ "$MAX_SAMPLE_BYTES" -le 0 ]]; then
+        die "MAX_SAMPLE_BYTES must be a positive integer: ${MAX_SAMPLE_BYTES}"
+    fi
 
     if [[ -z "$RESTORE_TARGET_DIR" ]]; then
         RESTORE_TARGET_DIR="$(mktemp -d)"
@@ -71,7 +80,14 @@ main() {
         die "Restored sample path is missing: ${restored_sample_dir}"
     fi
 
-    log "Restore drill succeeded for snapshot ${SNAPSHOT_ID}"
+    local sample_du sample_bytes
+    sample_du="$(du -sb "$restored_sample_dir")"
+    sample_bytes="${sample_du%%[[:space:]]*}"
+    if (( sample_bytes > MAX_SAMPLE_BYTES )); then
+        die "Restored sample (${restored_sample_dir}) exceeds size cap: ${sample_bytes} bytes > ${MAX_SAMPLE_BYTES} bytes"
+    fi
+
+    log "Restore drill succeeded for snapshot ${SNAPSHOT_ID} (${sample_bytes} sample bytes)"
 }
 
 main "$@"
