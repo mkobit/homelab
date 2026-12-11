@@ -5,6 +5,7 @@
 }:
 
 let
+  ociImage = import ../lib/oci-image.nix { inherit lib; };
   cfg = config.homelab.jellyfin;
 
   defaultDataRoot =
@@ -113,13 +114,13 @@ in
       };
     };
   }
-  // lib.setAttrByPath [ "image" ] (
-    lib.mkOption {
-      type = lib.types.str;
-      default = "ghcr.io/jellyfin/jellyfin:10.10.7";
+  // {
+    image = lib.mkOption {
+      type = ociImage.imageType;
+      default = ociImage.catalog.jellyfin;
       description = "Pinned OCI container image for Jellyfin (never :latest).";
-    }
-  );
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     assertions = [

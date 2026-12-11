@@ -55,6 +55,7 @@
         bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
         jellyfin = ./modules/jellyfin.nix;
+        oci-policy = ./modules/oci-policy.nix;
         tailscale = ./modules/tailscale.nix;
         tailscale-sidecar = ./modules/tailscale-sidecar.nix;
         torrent-stack = ./modules/torrent-stack.nix;
@@ -112,6 +113,39 @@
               deadnix --fail ${self}
               touch $out
             '';
+
+        # ADR 0013: catalog entries must be digest-pinned and unpinned images must fail evaluation.
+        oci-image-policy =
+          let
+            inherit (nixpkgs) lib;
+            ociImage = import ./lib/oci-image.nix { inherit lib; };
+            evalImage =
+              image:
+              (builtins.tryEval (
+                builtins.deepSeq
+                  (lib.evalModules {
+                    modules = [
+                      {
+                        options.image = lib.mkOption { type = ociImage.imageType; };
+                        config.image = image;
+                      }
+                    ];
+                  }).config.image
+                  true
+              )).success;
+            digest = "sha256:${lib.strings.replicate 64 "a"}";
+            rejected = [
+              "lscr.io/linuxserver/bazarr:1.5.2"
+              "lscr.io/linuxserver/bazarr:latest@${digest}"
+              "lscr.io/linuxserver/bazarr@${digest}"
+              "bazarr:1.5.2@${digest}"
+              "lscr.io/linuxserver/bazarr:1.5.2@sha256:${lib.strings.replicate 64 "A"}"
+            ];
+          in
+          assert lib.all ociImage.isPinned (lib.attrValues ociImage.catalog);
+          assert evalImage "lscr.io/linuxserver/bazarr:1.5.2@${digest}";
+          assert lib.all (image: !(evalImage image)) rejected;
+          pkgs.runCommand "oci-image-policy-check" { } "touch $out";
 
         vm-smoke = pkgs.testers.runNixOSTest {
           name = "nas-vm-smoke";

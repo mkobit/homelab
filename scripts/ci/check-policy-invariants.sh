@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Enforce BR-01 (zero public ingress), BR-02 (torrent VPN isolation), and
-# container/DB tag pinning invariants across IaC, Nix, Compose, and Quadlet files.
+# container image digest pinning invariants across IaC, Nix, Compose, and Quadlet files.
 
 set -Eeuo pipefail
 
@@ -9,7 +9,7 @@ usage() {
 Usage: check-policy-invariants.sh [TARGET_DIR]
 
 Check IaC, Nix, Compose, Quadlet, and Containerfile definitions under TARGET_DIR
-for BR-01, BR-02, and container/DB tag pinning violations.
+for BR-01, BR-02, and container image digest pinning violations.
 
 Defaults to the repository root when TARGET_DIR is omitted.
 EOF
@@ -403,7 +403,7 @@ check_br02_file() {
   ' "${file}"
 }
 
-# Check container/DB tag pinning: fail on :latest or floating stateful DB tags.
+# Check container image pinning: require <registry>/<repo>:<tag>@sha256:<digest> and reject :latest.
 check_tag_pinning_file() {
   local file="$1"
   awk -v filepath="${file}" '
@@ -414,9 +414,6 @@ check_tag_pinning_file() {
       gsub(/^["'\'']|["'\'']$/, "", s)
       return s
     }
-    function is_stateful_db(img) {
-      return (tolower(img) ~ /^(postgres|postgresql|timescaledb|mariadb|mysql|mongo|mongodb|redis|valkey|cockroachdb|clickhouse|influxdb)$/)
-    }
     function report(lineno, msg) {
       printf "VIOLATION [TAG-PIN] %s:%d: %s\n", filepath, lineno, msg
       violations++
@@ -425,34 +422,23 @@ check_tag_pinning_file() {
       ref = trim_ref(ref)
       if (ref == "" || ref ~ /\$\{/) return
 
-      # Digest-pinned references are immutable.
-      if (ref ~ /@sha256:[0-9a-fA-F]{64}$/) return
-
-      # Isolate the image[:tag] portion after the last slash.
-      last_part = ref
-      if (last_part ~ /\//) {
-        sub(/^.*\//, "", last_part)
-      }
-
-      if (last_part !~ /:/) {
-        report(lineno, "Container image \"" ref "\" must pin an explicit version tag or @sha256 digest")
-        return
-      }
-
-      img = last_part
-      sub(/:.*$/, "", img)
-      tag = last_part
-      sub(/^[^:]*:/, "", tag)
-
-      if (tolower(tag) == "latest" || tag == "") {
-        report(lineno, "Container image \"" ref "\" must not use floating :latest tag")
-        return
-      }
-
-      if (is_stateful_db(img)) {
-        if (tag !~ /^v?[0-9]+\.[0-9]+/) {
-          report(lineno, "Stateful DB image \"" ref "\" must pin a minor version (e.g. 16.4) or @sha256 digest")
+      # Mandatory grammar (ADR 0013): <registry>/<repo>:<tag>@sha256:<64 lowercase hex>.
+      if (ref ~ /^[a-z0-9.-]+\/[a-z0-9._\/-]+:[^:@]+@sha256:[0-9a-f]{64}$/) {
+        tag = ref
+        sub(/@sha256:.*$/, "", tag)
+        sub(/^.*:/, "", tag)
+        if (tolower(tag) == "latest") {
+          report(lineno, "Container image \"" ref "\" must not use floating :latest tag")
         }
+        return
+      }
+
+      if (ref ~ /:[Ll][Aa][Tt][Ee][Ss][Tt]($|@)/) {
+        report(lineno, "Container image \"" ref "\" must not use floating :latest tag")
+      } else if (ref !~ /@sha256:[0-9a-f]{64}$/) {
+        report(lineno, "Container image \"" ref "\" must be pinned as <registry>/<repo>:<tag>@sha256:<64-hex> digest")
+      } else {
+        report(lineno, "Container image \"" ref "\" must match <registry>/<repo>:<tag>@sha256:<64-hex> (explicit registry and tag required)")
       }
     }
     BEGIN {
@@ -478,7 +464,8 @@ check_tag_pinning_file() {
       }
 
       # Nix: image = "<ref>"; or attr.path.image = "<ref>";
-      if (filepath ~ /\.nix$/ && line ~ /(^|[[:space:].])image[[:space:]]*=/) {
+      # Only literal strings are checked; option declarations are validated by modules/oci-policy.nix.
+      if (filepath ~ /\.nix$/ && line ~ /(^|[[:space:].])image[[:space:]]*=[[:space:]]*"/) {
         val = line
         sub(/^.*image[[:space:]]*=[[:space:]]*/, "", val)
         sub(/[[:space:]]+#.*$/, "", val)
@@ -500,6 +487,30 @@ check_tag_pinning_file() {
       exit (violations > 0 ? 1 : 0)
     }
   ' "${file}"
+}
+
+# Validate config/images.json (flat "name": "<ref>" catalog) against the digest grammar.
+check_images_catalog() {
+  local catalog="$1/config/images.json"
+  [[ -f "${catalog}" ]] || return 0
+  local grammar='^[a-z0-9.-]+/[a-z0-9._/-]+:[^:@]+@sha256:[0-9a-f]{64}$'
+  local entry='^[[:space:]]*"([A-Za-z0-9_-]+)"[[:space:]]*:[[:space:]]*"([^"]*)",?[[:space:]]*$'
+  local line lineno=0 rc=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    lineno=$((lineno + 1))
+    [[ "${line}" =~ ^[[:space:]]*[\{\}]?[[:space:]]*$ ]] && continue
+    if [[ ! "${line}" =~ ${entry} ]]; then
+      printf 'VIOLATION [TAG-PIN] %s:%d: unparseable catalog line (expected flat "name": "ref" entries)\n' "${catalog}" "${lineno}"
+      rc=1
+      continue
+    fi
+    local ref="${BASH_REMATCH[2]}"
+    if [[ ! "${ref}" =~ ${grammar} || "${ref}" == *:latest@* ]]; then
+      printf 'VIOLATION [TAG-PIN] %s:%d: catalog image "%s" must match <registry>/<repo>:<tag>@sha256:<64-hex> and not use :latest\n' "${catalog}" "${lineno}" "${ref}"
+      rc=1
+    fi
+  done < "${catalog}"
+  return "${rc}"
 }
 
 main() {
@@ -526,12 +537,14 @@ main() {
     files+=("${file}")
   done < <(discover_target_files "${target_dir}")
 
-  if [[ ${#files[@]} -eq 0 ]]; then
+  local failed=0
+  check_images_catalog "${target_dir}" || failed=1
+
+  if [[ ${#files[@]} -eq 0 && ${failed} -eq 0 ]]; then
     log_info "No IaC, Nix, Compose, or Quadlet files found under ${target_dir}; policy checks passed."
     exit 0
   fi
 
-  local failed=0
   for file in "${files[@]}"; do
     check_br01_file "${file}" || failed=1
     check_br02_file "${file}" || failed=1
