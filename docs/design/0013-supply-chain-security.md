@@ -1,6 +1,6 @@
 # ADR 0013: Supply-chain security, pinning, and update policy
 
-Status: **Proposed** (pending `homelab-67x.2` human approval)
+Status: **Accepted** (`homelab-67x.2`)
 
 ## Context
 
@@ -100,11 +100,12 @@ Prefer NixOS native packages from `nixpkgs` over OCI containers when an upstream
 
 Use Renovate (`renovate.json`) for automated dependency updates because Dependabot does not natively update `flake.lock` or `config/images.json` OCI digests.
 
-### Trust boundary and human decision (`homelab-67x.2`)
+### Trust boundary and decision (`homelab-67x.2`)
 
-Recommend the hosted Mend Renovate GitHub App scoped strictly to `mkobit/homelab`.
-If zero third-party GitHub App installations are preferred, use a self-hosted GitHub Actions workflow backed by a dedicated fine-grained GitHub App token (human selects during `homelab-67x.2`).
-Enforce `automerge: false`, required CI checks on `main`, and `CODEOWNERS` review on `.github/workflows/`, `renovate.json`, [flake.lock](../../flake.lock), and `config/images.json`.
+Use the hosted Mend Renovate GitHub App scoped strictly to `mkobit/homelab`.
+Do not self-host Renovate.
+Enforce `automerge: false` and required CI checks on `main`; the sole maintainer reviews and merges every Renovate PR.
+Do not add `CODEOWNERS`: the repository has one owner, so it adds no review gate.
 Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale keys, or private `age` keys.
 
 ### Managers, cooldown, and schedule
