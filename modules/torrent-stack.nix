@@ -6,6 +6,7 @@
 }:
 
 let
+  ociImage = import ../lib/oci-image.nix { inherit lib; };
   cfg = config.homelab.torrentStack;
   vpnCfg = config.homelab.vpnNetns;
   vpnNs = vpnCfg.namespace;
@@ -46,13 +47,13 @@ let
         description = "Runtime environment files (for example SOPS-decrypted /run/secrets/* paths, never /nix/store).";
       };
     }
-    // lib.setAttrByPath [ "image" ] (
-      lib.mkOption {
-        type = lib.types.str;
+    // {
+      image = lib.mkOption {
+        type = ociImage.imageType;
         default = defaultImage;
         description = "Pinned OCI container image for ${description} (never :latest).";
-      }
-    )
+      };
+    }
     // extra;
 
   commonEnv = {
@@ -156,13 +157,13 @@ in
 
     qbittorrent = mkServiceOptions {
       description = "qBittorrent (isolated in netns/vpn)";
-      defaultImage = "lscr.io/linuxserver/qbittorrent:5.1.0";
+      defaultImage = ociImage.catalog.qbittorrent;
       defaultPort = 8080;
     };
 
     prowlarr = mkServiceOptions {
       description = "Prowlarr indexer manager";
-      defaultImage = "lscr.io/linuxserver/prowlarr:1.36.2";
+      defaultImage = ociImage.catalog.prowlarr;
       defaultPort = 9696;
       extra = {
         useVpnNamespace = lib.mkOption {
@@ -181,25 +182,25 @@ in
 
     radarr = mkServiceOptions {
       description = "Radarr movie manager";
-      defaultImage = "lscr.io/linuxserver/radarr:5.23.3";
+      defaultImage = ociImage.catalog.radarr;
       defaultPort = 7878;
     };
 
     sonarr = mkServiceOptions {
       description = "Sonarr TV manager";
-      defaultImage = "lscr.io/linuxserver/sonarr:4.0.14";
+      defaultImage = ociImage.catalog.sonarr;
       defaultPort = 8989;
     };
 
     lidarr = mkServiceOptions {
       description = "Lidarr music manager";
-      defaultImage = "lscr.io/linuxserver/lidarr:2.11.2";
+      defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
     };
 
     bazarr = mkServiceOptions {
       description = "Bazarr subtitle manager";
-      defaultImage = "lscr.io/linuxserver/bazarr:1.5.2";
+      defaultImage = ociImage.catalog.bazarr;
       defaultPort = 6767;
     };
   };

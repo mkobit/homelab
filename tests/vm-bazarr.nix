@@ -63,64 +63,68 @@ pkgs.testers.runNixOSTest {
       };
   };
 
-  testScript = ''
-    import re
+  testScript =
+    { nodes, ... }:
+    ''
+      import re
 
-    start_all()
+      start_all()
 
-    nas.wait_for_unit("multi-user.target")
-    nas_disabled.wait_for_unit("multi-user.target")
+      nas.wait_for_unit("multi-user.target")
+      nas_disabled.wait_for_unit("multi-user.target")
 
-    # Verify podman-bazarr.service ExecStart script without pulling the OCI image.
-    bazarr_exec_start = nas.succeed("systemctl show -p ExecStart --value podman-bazarr.service")
-    bazarr_exec_path = bazarr_exec_start.split("path=")[1].split()[0].rstrip(";")
-    bazarr_unit = nas.succeed(f"cat {bazarr_exec_path}")
-    assert "127.0.0.1:6767:6767" in bazarr_unit, "Expected loopback port binding 127.0.0.1:6767:6767"
-    assert "/var/lib/bazarr/config:/config" in bazarr_unit, "Expected Bazarr config mount"
-    assert "/var/lib/media/movies:/data/movies" in bazarr_unit, "Expected shared movies mount"
-    assert "/var/lib/media/tv:/data/tv" in bazarr_unit, "Expected shared tv mount"
-    assert "lscr.io/linuxserver/bazarr:1.5.2" in bazarr_unit, "Expected pinned Bazarr image tag"
-    assert "/data/downloads" not in bazarr_unit, "Bazarr must not mount /data/downloads"
+      # Verify podman-bazarr.service ExecStart script without pulling the OCI image.
+      bazarr_exec_start = nas.succeed("systemctl show -p ExecStart --value podman-bazarr.service")
+      bazarr_exec_path = bazarr_exec_start.split("path=")[1].split()[0].rstrip(";")
+      bazarr_unit = nas.succeed(f"cat {bazarr_exec_path}")
+      assert "127.0.0.1:6767:6767" in bazarr_unit, "Expected loopback port binding 127.0.0.1:6767:6767"
+      assert "/var/lib/bazarr/config:/config" in bazarr_unit, "Expected Bazarr config mount"
+      assert "/var/lib/media/movies:/data/movies" in bazarr_unit, "Expected shared movies mount"
+      assert "/var/lib/media/tv:/data/tv" in bazarr_unit, "Expected shared tv mount"
+      image = "${nodes.nas.homelab.bazarr.image}"
+      assert re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+:[^:@]+@sha256:[0-9a-f]{64}", image), "Expected digest-pinned Bazarr image"
+      assert image in bazarr_unit, "Expected evaluated Bazarr image reference in unit"
+      assert "/data/downloads" not in bazarr_unit, "Bazarr must not mount /data/downloads"
 
-    # Verify Jellyfin shares the /var/lib/media root.
-    jellyfin_exec_start = nas.succeed("systemctl show -p ExecStart --value podman-jellyfin.service")
-    jellyfin_exec_path = jellyfin_exec_start.split("path=")[1].split()[0].rstrip(";")
-    jellyfin_unit = nas.succeed(f"cat {jellyfin_exec_path}")
-    assert "/var/lib/media:/data" in jellyfin_unit, "Expected Jellyfin shared media mount /var/lib/media:/data"
+      # Verify Jellyfin shares the /var/lib/media root.
+      jellyfin_exec_start = nas.succeed("systemctl show -p ExecStart --value podman-jellyfin.service")
+      jellyfin_exec_path = jellyfin_exec_start.split("path=")[1].split()[0].rstrip(";")
+      jellyfin_unit = nas.succeed(f"cat {jellyfin_exec_path}")
+      assert "/var/lib/media:/data" in jellyfin_unit, "Expected Jellyfin shared media mount /var/lib/media:/data"
 
-    # Verify Tailscale sidecar units are active and enabled.
-    nas.wait_for_unit("tailscale-sidecar-bazarr.service")
-    nas.wait_for_unit("tailscale-sidecar-bazarr-serve.service")
-    nas.wait_for_unit("tailscale-sidecar-bazarr-key-expiry-check.timer")
-    nas.succeed("systemctl is-enabled tailscale-sidecar-bazarr.service")
-    nas.succeed("systemctl is-enabled tailscale-sidecar-bazarr-key-expiry-check.timer")
+      # Verify Tailscale sidecar units are active and enabled.
+      nas.wait_for_unit("tailscale-sidecar-bazarr.service")
+      nas.wait_for_unit("tailscale-sidecar-bazarr-serve.service")
+      nas.wait_for_unit("tailscale-sidecar-bazarr-key-expiry-check.timer")
+      nas.succeed("systemctl is-enabled tailscale-sidecar-bazarr.service")
+      nas.succeed("systemctl is-enabled tailscale-sidecar-bazarr-key-expiry-check.timer")
 
-    # BR-01: port 6767 must never be opened in host nftables.
-    nas.fail("nft list ruleset | grep -q '6767'")
+      # BR-01: port 6767 must never be opened in host nftables.
+      nas.fail("nft list ruleset | grep -q '6767'")
 
-    # BR-05: Bazarr config sentinel exists and restic excludes replaceable metadata.
-    nas.succeed("test -f /var/lib/bazarr/config/.nobackup")
-    restic_cat = nas.succeed("systemctl cat restic-backups-offsite.service")
-    restic_exec_start = nas.succeed("systemctl show -p ExecStart --value restic-backups-offsite.service")
-    restic_exec_path = restic_exec_start.split("path=")[1].split()[0].rstrip(";")
-    restic_script = nas.succeed(f"cat {restic_exec_path}")
-    restic_blob = restic_cat + "\n" + restic_script
-    for exclude_file in re.findall(r"--exclude-file[= ](\S+)", restic_blob):
-      restic_blob += "\n" + nas.succeed(f"cat {exclude_file}")
+      # BR-05: Bazarr config sentinel exists and restic excludes replaceable metadata.
+      nas.succeed("test -f /var/lib/bazarr/config/.nobackup")
+      restic_cat = nas.succeed("systemctl cat restic-backups-offsite.service")
+      restic_exec_start = nas.succeed("systemctl show -p ExecStart --value restic-backups-offsite.service")
+      restic_exec_path = restic_exec_start.split("path=")[1].split()[0].rstrip(";")
+      restic_script = nas.succeed(f"cat {restic_exec_path}")
+      restic_blob = restic_cat + "\n" + restic_script
+      for exclude_file in re.findall(r"--exclude-file[= ](\S+)", restic_blob):
+        restic_blob += "\n" + nas.succeed(f"cat {exclude_file}")
 
-    assert "--exclude-if-present" in restic_blob and ".nobackup" in restic_blob, (
-      "Expected restic --exclude-if-present .nobackup"
-    )
-    assert "**/subtitles" in restic_blob, "Expected **/subtitles in restic exclusions"
-    assert "/var/lib/bazarr" in restic_blob, "Expected /var/lib/bazarr in restic exclusions"
+      assert "--exclude-if-present" in restic_blob and ".nobackup" in restic_blob, (
+        "Expected restic --exclude-if-present .nobackup"
+      )
+      assert "**/subtitles" in restic_blob, "Expected **/subtitles in restic exclusions"
+      assert "/var/lib/bazarr" in restic_blob, "Expected /var/lib/bazarr in restic exclusions"
 
-    for line in restic_script.splitlines():
-      if "restic" in line and "backup" in line:
-        assert "/var/lib/bazarr" not in line, "Bazarr config must not be in restic backup paths"
-        assert "/var/lib/media" not in line, "Media root must not be in restic backup paths"
+      for line in restic_script.splitlines():
+        if "restic" in line and "backup" in line:
+          assert "/var/lib/bazarr" not in line, "Bazarr config must not be in restic backup paths"
+          assert "/var/lib/media" not in line, "Media root must not be in restic backup paths"
 
-    # ADR 0006: disabled module must not register container or sidecar units.
-    nas_disabled.fail("systemctl list-unit-files | grep -q podman-bazarr")
-    nas_disabled.fail("systemctl list-unit-files | grep -q tailscale-sidecar-bazarr")
-  '';
+      # ADR 0006: disabled module must not register container or sidecar units.
+      nas_disabled.fail("systemctl list-unit-files | grep -q podman-bazarr")
+      nas_disabled.fail("systemctl list-unit-files | grep -q tailscale-sidecar-bazarr")
+    '';
 }

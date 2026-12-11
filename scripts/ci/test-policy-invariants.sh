@@ -72,41 +72,41 @@ run_tests() {
   cat > "${pos_dir}/compose/docker-compose.yml" <<'EOF'
 services:
   gluetun:
-    image: qmcgaw/gluetun:v3.39.0
+    image: ghcr.io/qdm12/gluetun:v3.39.0@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ports:
       - "127.0.0.1:8080:8080"
       - "100.64.1.10:8081:8081"
   qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:4.6.7
+    image: lscr.io/linuxserver/qbittorrent:4.6.7@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     network_mode: "service:gluetun"
   postgres:
-    image: postgres:16.4-alpine
+    image: docker.io/library/postgres:16.4-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ports:
       - "127.0.0.1:5432:5432"
   redis:
-    image: redis:7@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    image: docker.io/library/redis:7@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
 
   cat > "${pos_dir}/quadlet/transmission.container" <<'EOF'
 [Container]
-Image=lscr.io/linuxserver/transmission:4.0.6
+Image=lscr.io/linuxserver/transmission:4.0.6@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 Network=container:gluetun
 EOF
 
   cat > "${pos_dir}/quadlet/app.container" <<'EOF'
 [Container]
-Image=ghcr.io/example/app:1.2.3
+Image=ghcr.io/example/app:1.2.3@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 PublishPort=127.0.0.1:9000:9000
 EOF
 
   cat > "${pos_dir}/nix/services.nix" <<'EOF'
 {
   virtualisation.oci-containers.containers.db = {
-    image = "mariadb:11.4.2";
+    image = "docker.io/library/mariadb:11.4.2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     ports = [ "127.0.0.1:3306:3306" ];
   };
   virtualisation.oci-containers.containers.deluge = {
-    image = "lscr.io/linuxserver/deluge:2.1.1";
+    image = "lscr.io/linuxserver/deluge:2.1.1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     extraOptions = [ "--network=container:gluetun" ];
   };
 }
@@ -254,6 +254,98 @@ EOF
 FROM alpine:latest
 EOF
   assert_fail_with "TAG-PIN rejects :latest in Containerfile" "TAG-PIN" "${neg_tag_containerfile}"
+
+  # 16. TAG-PIN rejects tag-only image without digest
+  local neg_pin_nodigest="${TMP_ROOT}/neg-pin-nodigest"
+  mkdir -p "${neg_pin_nodigest}"
+  cat > "${neg_pin_nodigest}/compose.yml" <<'EOF'
+services:
+  web:
+    image: ghcr.io/example/app:1.2.3
+EOF
+  assert_fail_with "TAG-PIN rejects tag-only image without digest" "TAG-PIN" "${neg_pin_nodigest}"
+
+  # 17. TAG-PIN rejects :latest even with digest
+  local neg_pin_latest_digest="${TMP_ROOT}/neg-pin-latest-digest"
+  mkdir -p "${neg_pin_latest_digest}"
+  cat > "${neg_pin_latest_digest}/compose.yml" <<'EOF'
+services:
+  web:
+    image: ghcr.io/example/app:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+EOF
+  assert_fail_with "TAG-PIN rejects :latest even with digest" "TAG-PIN" "${neg_pin_latest_digest}"
+
+  # 18. TAG-PIN rejects digest without tag
+  local neg_pin_notag="${TMP_ROOT}/neg-pin-notag"
+  mkdir -p "${neg_pin_notag}"
+  cat > "${neg_pin_notag}/compose.yml" <<'EOF'
+services:
+  web:
+    image: ghcr.io/example/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+EOF
+  assert_fail_with "TAG-PIN rejects digest without tag" "TAG-PIN" "${neg_pin_notag}"
+
+  # 19. TAG-PIN rejects uppercase hex digest
+  local neg_pin_upper="${TMP_ROOT}/neg-pin-upper"
+  mkdir -p "${neg_pin_upper}"
+  cat > "${neg_pin_upper}/compose.yml" <<'EOF'
+services:
+  web:
+    image: ghcr.io/example/app:1.2.3@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+EOF
+  assert_fail_with "TAG-PIN rejects uppercase hex digest" "TAG-PIN" "${neg_pin_upper}"
+
+  # 20. TAG-PIN rejects tag-only Nix image literal
+  local neg_pin_nix_literal="${TMP_ROOT}/neg-pin-nix-literal"
+  mkdir -p "${neg_pin_nix_literal}"
+  cat > "${neg_pin_nix_literal}/svc.nix" <<'EOF'
+{
+  virtualisation.oci-containers.containers.app.image = "ghcr.io/example/app:1.2.3";
+}
+EOF
+  assert_fail_with "TAG-PIN rejects tag-only Nix image literal" "TAG-PIN" "${neg_pin_nix_literal}"
+
+  # 21. TAG-PIN ignores non-literal Nix image expressions
+  local pos_pin_nix_option="${TMP_ROOT}/pos-pin-nix-option"
+  mkdir -p "${pos_pin_nix_option}"
+  cat > "${pos_pin_nix_option}/opt.nix" <<'EOF'
+{ lib, ... }:
+{
+  options.image = lib.mkOption { type = lib.types.str; };
+  config.image = lib.mkDefault catalog.app;
+}
+EOF
+  assert_pass "TAG-PIN ignores non-literal Nix image expressions" "${pos_pin_nix_option}"
+
+  # 22. Valid image catalog passes
+  local pos_catalog="${TMP_ROOT}/pos-catalog"
+  mkdir -p "${pos_catalog}/config"
+  cat > "${pos_catalog}/config/images.json" <<'EOF'
+{
+  "app": "ghcr.io/example/app:1.2.3@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+EOF
+  assert_pass "Valid image catalog passes" "${pos_catalog}"
+
+  # 23. TAG-PIN rejects unpinned catalog entry
+  local neg_catalog="${TMP_ROOT}/neg-catalog"
+  mkdir -p "${neg_catalog}/config"
+  cat > "${neg_catalog}/config/images.json" <<'EOF'
+{
+  "app": "ghcr.io/example/app:1.2.3"
+}
+EOF
+  assert_fail_with "TAG-PIN rejects unpinned catalog entry" "TAG-PIN" "${neg_catalog}"
+
+  # 24. TAG-PIN rejects :latest catalog entry
+  local neg_catalog_latest="${TMP_ROOT}/neg-catalog-latest"
+  mkdir -p "${neg_catalog_latest}/config"
+  cat > "${neg_catalog_latest}/config/images.json" <<'EOF'
+{
+  "app": "ghcr.io/example/app:latest@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+EOF
+  assert_fail_with "TAG-PIN rejects :latest catalog entry" "TAG-PIN" "${neg_catalog_latest}"
 
   printf '\nSummary: %d tests run, %d failed.\n' "${TESTS_RUN}" "${TESTS_FAILED}"
   if [[ ${TESTS_FAILED} -ne 0 ]]; then

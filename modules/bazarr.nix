@@ -5,6 +5,7 @@
 }:
 
 let
+  ociImage = import ../lib/oci-image.nix { inherit lib; };
   cfg = config.homelab.bazarr;
 
   defaultDataRoot =
@@ -111,13 +112,13 @@ in
       };
     };
   }
-  // lib.setAttrByPath [ "image" ] (
-    lib.mkOption {
-      type = lib.types.str;
-      default = "lscr.io/linuxserver/bazarr:1.5.2";
+  // {
+    image = lib.mkOption {
+      type = ociImage.imageType;
+      default = ociImage.catalog.bazarr;
       description = "Pinned OCI container image for Bazarr (never :latest).";
-    }
-  );
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     assertions = [
