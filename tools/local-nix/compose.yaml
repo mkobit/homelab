@@ -1,0 +1,36 @@
+name: homelab-local-nix
+
+x-runner: &runner
+  build:
+    context: .
+    dockerfile: Containerfile
+  platform: linux/amd64
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    NIX_CONFIG: |
+      experimental-features = nix-command flakes
+      flake-registry =
+      sandbox = false
+      build-users-group =
+  volumes:
+    - type: bind
+      source: ${HOMELAB_NIX_SOURCE:?Set HOMELAB_NIX_SOURCE to the absolute path of a source snapshot}
+      target: /source
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  nix:
+    <<: *runner
+
+  vm:
+    <<: *runner
+    profiles: [kvm]
+    devices:
+      - /dev/kvm:/dev/kvm:rw
+    command: [vm]
