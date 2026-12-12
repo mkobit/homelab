@@ -1,65 +1,75 @@
 # Safe local Nix evaluation workflow
 
-Use isolated containers or sandboxes when you evaluate Nix flakes or update `flake.lock` locally.
+## Run local Nix checks with Docker Compose
 
-## Why broad Docker host mounts are unsafe
-
-Broad mounts such as `docker run -v "$PWD":/work` or host-root mounts expose the host and repository to unnecessary risk.
-
-- A writable bind mount lets container processes modify or delete repository files, `.git` history, and untracked files.
-- A host-root mount exposes host credentials, SSH keys, `age` keys, and system files to container processes.
-- Pure-looking Nix commands can still touch unexpected paths if a flake input or tool is misconfigured.
-
-Keep host-root mounts disabled and never mount the live repository as writable for routine checks.
-
-## Read-only mount for pure evaluation and static checks
-
-Mount the repository as read-only when you run evaluation and lint checks.
+Use Docker Engine with the Compose plugin. Run these commands from the repository
+root in Bash or Zsh.
 
 ```bash
-docker run --rm \
-  --mount "type=bind,source=$(pwd),target=/work,readonly" \
-  -w /work \
-  -e NIX_CONFIG="experimental-features = nix-command flakes" \
-  nixos/nix:latest \
-  sh -c '
-    nix flake show &&
-    nix flake check --no-build &&
-    nix eval .#nixosConfigurations.nas.config.system.build.toplevel.drvPath &&
-    nixfmt --check $(find . -name "*.nix") &&
-    statix check . &&
-    deadnix --fail .
-  '
+source_dir="$(mktemp -d)"
+git archive HEAD | tar -x -C "$source_dir"
+export HOMELAB_NIX_SOURCE="$source_dir"
+nix_compose() { docker compose -f tools/local-nix/compose.yaml "$@"; }
+
+nix_compose run --rm --build nix
 ```
 
-Use a clean copy of the repository if you want to test uncommitted changes without exposing `.git` state.
+The `nix` service shows the flake outputs, evaluates the flake and NAS
+configuration, and runs the `nixfmt`, `statix`, and `deadnix` checks from
+`flake.nix`. The image pins Nix by version and digest. Docker checks the
+local Nix store during longer runs. The command's exit status reports the result
+of the checks.
 
-## Isolated temporary directory for `flake.lock` updates
+To check uncommitted changes, copy the files under test into the snapshot
+before you run Compose. Keep private keys, plaintext secrets, and `.git` out of
+the snapshot. The harness mounts only this snapshot and makes it read-only.
+The Nix store is temporary, so each run can download dependencies again.
 
-`nix flake update` and `nix flake lock` must write `flake.lock`.
-Run those commands against a temporary directory that holds only tracked repository files.
+Compose uses its default bridge network for access to flake inputs and binary
+caches. It publishes zero ports, drops all Linux capabilities, and prevents
+processes from gaining new privileges. The harness mounts no Docker socket,
+host home directory, or VPN device. The container provides the isolation
+boundary because the inner Nix build sandbox is disabled. Run trusted source
+and locked inputs on a workstation with a local Docker daemon.
 
-1. Create an isolated temporary directory with `mktemp -d`.
-2. Export tracked files into the temporary directory with `git archive HEAD | tar -x -C "$workdir"`.
-3. Mount only `"$workdir"` into the container and run `nix flake update` or `nix flake lock`.
-4. Inspect the difference between `"$workdir/flake.lock"` and `flake.lock`.
-5. Copy only `flake.lock` back to the repository with `cp -f`.
-6. Remove the temporary directory with `rm -rf`.
+See the [Compose service reference](https://docs.docker.com/reference/compose-file/services/)
+and the [Nix settings reference](https://nix.dev/manual/nix/2.34/command-ref/conf-file.html).
+
+## Update the flake lock file
+
+Keep the same read-only snapshot. Run the update in the container and save
+its output to a temporary file on the workstation. To update one input, add
+its name after `update`.
 
 ```bash
-workdir="$(mktemp -d)"
-git archive HEAD | tar -x -C "$workdir"
+new_lock="$(mktemp)"
+if nix_compose build nix && nix_compose run --rm -T nix update > "$new_lock"; then
+  diff -u flake.lock "$new_lock"
+else
+  rm -f "$new_lock"
+fi
+```
 
-docker run --rm \
-  --mount "type=bind,source=$workdir,target=/work" \
-  -w /work \
-  -e NIX_CONFIG="experimental-features = nix-command flakes" \
-  nixos/nix:latest \
-  nix flake update
+After you review the diff, use `cp -f "$new_lock" flake.lock` to apply the update
+and `rm -f "$new_lock"` to remove the temporary file. See the
+[Nix flake update reference](https://nix.dev/manual/nix/2.34/command-ref/new-cli/nix3-flake-update.html).
 
-diff -u flake.lock "$workdir/flake.lock" || true
-cp -f "$workdir/flake.lock" flake.lock
-rm -rf "$workdir"
+## Run the KVM check with Compose
+
+Use an x86-64 Linux Docker host with a readable and writable `/dev/kvm` for
+the automated VM check. Compose passes that device only to the `vm` service,
+which runs `checks.x86_64-linux.vm-harness` with the mock Tailscale sidecar.
+
+```bash
+nix_compose run --rm --build vm
+```
+
+On Docker Desktop, the daemon runs inside a VM. The device must be available
+to that daemon. Remove the source snapshot when you finish the Compose runs.
+
+```bash
+rm -rf "$source_dir"
+unset HOMELAB_NIX_SOURCE
 ```
 
 ## OpenShell Nix sandbox image
