@@ -12,7 +12,7 @@ let
   stateDirectoryRule =
     path:
     let
-      escapedPath = lib.escapeC [
+      escapedPath = lib.strings.escapeC [
         " "
         "\t"
         "\n"
