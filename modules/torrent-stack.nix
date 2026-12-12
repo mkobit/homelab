@@ -26,12 +26,13 @@ let
       description,
       defaultImage,
       defaultPort,
+      defaultEnable ? true,
       extra ? { },
     }:
     {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = defaultEnable;
         description = "Enable ${description}.";
       };
 
@@ -199,9 +200,10 @@ in
     };
 
     bazarr = mkServiceOptions {
-      description = "Bazarr subtitle manager";
+      description = "the legacy torrent stack Bazarr subtitle manager (prefer homelab.bazarr)";
       defaultImage = ociImage.catalog.bazarr;
       defaultPort = 6767;
+      defaultEnable = false;
     };
   };
 
