@@ -53,12 +53,13 @@ Rejected as primary because it introduces an extra OCI image to pin and maintain
    - `qbittorrent` and VPN-isolated `prowlarr` remain `--network=ns:/run/netns/vpn` with `BindsTo = [ "wg-netns.service" ]`.
    - `systemd-socket-proxyd` passes only the accepted stream file descriptor across the namespace boundary; no veth pair, IP route, or `ip_forward` connects `netns/vpn` to the host or `podman-arr-ctrl`.
    - Stopping `wg-netns.service` stops all `*-proxy.service` units and drops `netns/vpn` traffic.
-3. **No localhost auth bypass (`SEC-06`)**:
-   - `systemd-socket-proxyd` connects from `127.0.0.1` inside `netns/vpn`, so qBittorrent must enforce `WebUI\LocalHostAuth=false` and `WebUI\AuthSubnetWhitelistEnabled=false`, with credentials stored via SOPS (`BR-03`).
+3. **Required localhost authentication (`SEC-06`)**
+   - `systemd-socket-proxyd` connects from `127.0.0.1` inside `netns/vpn`. Set `WebUI\LocalHostAuth=true` and `WebUI\AuthSubnetWhitelistEnabled=false` in qBittorrent so proxied clients must authenticate. Store credentials via SOPS (`BR-03`). [qBittorrent 5.1.0 preferences](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/base/preferences.cpp#L717-L733), [WebUI authentication logic](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L698-L705).
 
 ## Security gate review checklist
 
 - [ ] Confirm `ListenStream = "127.0.0.1:8080"` / `"127.0.0.1:9696"` and `"10.89.98.1:8080"` / `"10.89.98.1:9696"` satisfy `BR-01` and [scripts/ci/check-policy-invariants.sh](../../scripts/ci/check-policy-invariants.sh).
 - [ ] Confirm `podman-arr-ctrl` (`--internal`, `10.89.98.0/29`) `nftables` `input` and `forward` rules in [modules/firewall.nix](../../modules/firewall.nix) block LAN/WAN/other-bridge access to `10.89.98.1:{8080,9696}`.
 - [ ] Confirm `FreeBind = true` on `10.89.98.1` sockets does not widen bind scope beyond `10.89.98.1`.
+- [ ] From an allowed client, verify the running qBittorrent returns HTTP 403 for a protected read-only API request without a session and succeeds for the same request with a valid session. Check `127.0.0.1:8080`, `10.89.98.1:8080`, and `/run/qbt-control/webui.sock`. [qBittorrent 5.1.0 API authorization](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L323-L327).
 - [ ] Confirm `tests/vm-torrent-vpn.nix` and `tests/vm-security.nix` assertions to add on implementation: `*arr` reachability to `10.89.98.1:8080`, `127.0.0.1:8080` reachability for `tailscale-sidecar`, LAN rejection of `10.89.98.1:8080`, and teardown on `systemctl stop wg-netns.service`.
