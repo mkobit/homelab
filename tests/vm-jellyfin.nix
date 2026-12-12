@@ -23,7 +23,15 @@ pkgs.testers.runNixOSTest {
 
         homelab.jellyfin = {
           enable = true;
-          vaapi.enable = false;
+          puid = 2001;
+          pgid = 2002;
+          cacheDir = "/var/lib/jellyfin/transcode %n cache";
+          vaapi.enable = true;
+        };
+
+        users.groups = {
+          render.gid = lib.mkForce 611;
+          video.gid = lib.mkForce 612;
         };
 
         # Avoid pulling OCI images inside the offline test VM.
@@ -63,6 +71,16 @@ pkgs.testers.runNixOSTest {
       image = "${nodes.nas.homelab.jellyfin.image}"
       assert re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+:[^:@]+@sha256:[0-9a-f]{64}", image), "Expected digest-pinned Jellyfin image"
       assert image in jellyfin_unit, "Expected evaluated Jellyfin image reference in unit"
+
+      assert "--user=2001:2002" in jellyfin_unit, "Expected configured process UID and primary GID"
+      assert "PUID=" not in jellyfin_unit and "PGID=" not in jellyfin_unit, "Unexpected legacy UID/GID variables"
+      assert "--device=/dev/dri/renderD128:/dev/dri/renderD128" in jellyfin_unit, "Expected render node mapping"
+      assert set(re.findall(r"--group-add=[0-9]+", jellyfin_unit)) == {
+          "--group-add=611",
+          "--group-add=612",
+      }, "Expected host render and video supplementary GIDs"
+      nas.succeed("stat -c '%u:%g' /var/lib/jellyfin/config | grep -qx '2001:2002'")
+      nas.succeed("stat -c '%u:%g' '/var/lib/jellyfin/transcode %n cache' | grep -qx '2001:2002'")
 
       # Verify Tailscale sidecar units are active and enabled.
       nas.wait_for_unit("tailscale-sidecar-jellyfin.service")
