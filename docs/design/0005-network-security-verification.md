@@ -411,8 +411,9 @@ ADR 0003 states that `*arr` apps reach qBittorrent's WebUI API over `127.0.0.1`.
 Two subtle implementation flaws break that assumption in rootful Podman:
 
 1. **Loopback namespace mismatch**: Inside a bridged `sonarr` container, `127.0.0.1` refers to Sonarr's own loopback, not the host's `127.0.0.1` or `netns@vpn`'s `127.0.0.1`.
-2. **Localhost auth bypass**: Forwarding traffic via `127.0.0.1` makes every client appear as `127.0.0.1` to qBittorrent.
-   If qBittorrent's `Bypass authentication for clients on localhost` (`AuthSubnetWhitelist` / `LocalHostAuth`) stays enabled, any process reaching the proxy gains unauthenticated control (including post-download script execution).
+2. **Localhost authentication**. The proxy connects to qBittorrent from loopback, so qBittorrent sees a loopback client for every proxied request.
+   In qBittorrent 5.1.0, `WebUI\LocalHostAuth=true` requires authentication for loopback clients when `WebUI\AuthSubnetWhitelistEnabled=false`.
+   [qBittorrent 5.1.0 preferences](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/base/preferences.cpp#L717-L733), [WebUI authentication logic](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L698-L705).
 
 **Required control-plane architecture**:
 
@@ -445,7 +446,8 @@ Run these checks in CI VM tests and after live host bring-up before enabling any
 - [ ] `curl -s https://am.i.mullvad.net/json` (or equivalent IP check) inside `netns@vpn` reports the VPN exit IP and differs from the host ISP IP.
 - [ ] Host `nft list table inet homelab-fw` shows `policy drop` on `chain forward` and `iifname != { "lo", "tailscale0" } ct status dnat drop`.
 - [ ] LAN scan from another household device to `<nas-lan-ip>:8080`, `:22`, `:443`, `:8096` times out or is dropped; only UDP `41641` responds to Tailscale traffic.
-- [ ] `qbittorrent.conf` sets `WebUI\LocalHostAuth=false` and `WebUI\AuthSubnetWhitelistEnabled=false`.
+- [ ] `qbittorrent.conf` sets `WebUI\LocalHostAuth=true` and `WebUI\AuthSubnetWhitelistEnabled=false`.
+- [ ] From an allowed client on each configured qBittorrent proxy path, verify the running application returns HTTP 403 for a protected read-only API request without a session and succeeds for the same request with a valid session. Check the Unix-socket proxy and, when enabled, both TCP listeners in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). [qBittorrent 5.1.0 API authorization](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L323-L327).
 
 ## VM security test specification (`nixosTest`)
 
