@@ -7,6 +7,22 @@
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
   cfg = config.homelab.jellyfin;
+  inherit (config.users.groups) render video;
+
+  stateDirectoryRule =
+    path:
+    let
+      escapedPath = lib.escapeC [
+        " "
+        "\t"
+        "\n"
+        "\r"
+        "\\"
+        "\""
+        "'"
+      ] (lib.replaceStrings [ "%" ] [ "%%" ] path);
+    in
+    "d ${escapedPath} :0750 :${toString cfg.puid} :${toString cfg.pgid} -";
 
   defaultDataRoot =
     if (config.homelab.storage.dataPoolMountpoint or null) != null then
@@ -33,13 +49,13 @@ in
     puid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric UID passed to the Jellyfin container via PUID.";
+      description = "Numeric UID used by the Jellyfin container process.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric GID passed to the Jellyfin container via PGID.";
+      description = "Numeric primary GID used by the Jellyfin container process.";
     };
 
     timezone = lib.mkOption {
@@ -51,13 +67,22 @@ in
     configDir = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/jellyfin/config";
-      description = "Host directory holding Jellyfin /config state.";
+      description = ''
+        Host directory holding Jellyfin /config state.
+        Before you switch from a root-run container, stop Jellyfin and back up
+        this directory. Give the configured UID and GID ownership of this
+        directory and its contents before you start the new container.
+      '';
     };
 
     cacheDir = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/jellyfin/cache";
-      description = "Host directory holding Jellyfin /cache state.";
+      description = ''
+        Host directory holding Jellyfin /cache state.
+        Before you switch from a root-run container, stop Jellyfin and give the
+        configured UID and GID ownership of this directory and its contents.
+      '';
     };
 
     dataRoot = lib.mkOption {
@@ -144,7 +169,18 @@ in
         assertion = !cfg.vaapi.enable || lib.hasPrefix "/dev/dri/" cfg.vaapi.renderDevice;
         message = "homelab.jellyfin.vaapi.renderDevice must be a /dev/dri/* device path.";
       }
+      {
+        assertion = !cfg.vaapi.enable || (render.gid != null && video.gid != null);
+        message = "Jellyfin VA-API requires fixed GIDs for the NixOS render and video groups.";
+      }
     ];
+
+    systemd.tmpfiles.rules = map stateDirectoryRule (
+      lib.unique [
+        cfg.configDir
+        cfg.cacheDir
+      ]
+    );
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -159,15 +195,18 @@ in
             "${cfg.dataRoot}:/data"
           ];
           environment = {
-            PUID = toString cfg.puid;
-            PGID = toString cfg.pgid;
             TZ = cfg.timezone;
           }
           // lib.optionalAttrs cfg.vaapi.enable {
             LIBVA_DRIVER_NAME = "radeonsi";
           };
-          extraOptions = lib.optionals cfg.vaapi.enable [
+          extraOptions = [
+            "--user=${toString cfg.puid}:${toString cfg.pgid}"
+          ]
+          ++ lib.optionals cfg.vaapi.enable [
             "--device=${cfg.vaapi.renderDevice}:${cfg.vaapi.renderDevice}"
+            "--group-add=${toString render.gid}"
+            "--group-add=${toString video.gid}"
           ];
         };
       };
