@@ -6,9 +6,10 @@ Use Docker Engine with the Compose plugin. Run these commands from the repositor
 root in Bash or Zsh.
 
 ```bash
-source_dir="$(mktemp -d)"
-git archive HEAD | tar -x -C "$source_dir"
-export HOMELAB_NIX_SOURCE="$source_dir"
+snapshot_dir="$(mktemp -d)"
+mkdir -m 755 "$snapshot_dir/source"
+git archive HEAD | tar -x -C "$snapshot_dir/source"
+export HOMELAB_NIX_SOURCE="$snapshot_dir/source"
 nix_compose() { docker compose -f tools/local-nix/compose.yaml "$@"; }
 
 nix_compose run --rm --build nix
@@ -68,7 +69,7 @@ On Docker Desktop, the daemon runs inside a VM. The device must be available
 to that daemon. Remove the source snapshot when you finish the Compose runs.
 
 ```bash
-rm -rf "$source_dir"
+rm -rf "$snapshot_dir"
 unset HOMELAB_NIX_SOURCE
 ```
 
