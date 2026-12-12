@@ -2,7 +2,6 @@
 {
   pkgs,
   nasModules,
-  tailscaleSidecarModule ? ../modules/tailscale-sidecar.nix,
   nasVmModule ? ../hosts/nas-vm,
 }:
 
@@ -12,10 +11,7 @@ pkgs.testers.runNixOSTest {
   nodes.nas =
     { config, ... }:
     {
-      imports = nasModules ++ [
-        tailscaleSidecarModule
-        nasVmModule
-      ];
+      imports = nasModules ++ [ nasVmModule ];
 
       assertions = [
         {

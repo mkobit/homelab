@@ -29,7 +29,6 @@
       nasModules = [
         ./hosts/nas
         ./modules/firewall.nix
-        ./modules/vpn-netns.nix
         sops-nix.nixosModules.sops
         disko.nixosModules.disko
       ];
@@ -69,10 +68,7 @@
 
         nas-vm = nixpkgs.lib.nixosSystem {
           inherit system;
-          modules = nasModules ++ [
-            ./modules/tailscale-sidecar.nix
-            ./hosts/nas-vm
-          ];
+          modules = nasModules ++ [ ./hosts/nas-vm ];
         };
       };
 
@@ -206,7 +202,6 @@
 
         vm-harness = import ./tests/vm-harness.nix {
           inherit pkgs nasModules;
-          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           nasVmModule = ./hosts/nas-vm;
         };
 
