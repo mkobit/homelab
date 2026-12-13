@@ -1,0 +1,11 @@
+FROM docker.io/nixos/nix:2.34.9@sha256:53b5ec518b696373829ea305c3c07a8c870113e44648c88ec484ef078550fd4f AS validate
+COPY run.sh /harness/run.sh
+RUN /bin/sh -n /harness/run.sh
+
+FROM docker.io/nixos/nix:2.34.9@sha256:53b5ec518b696373829ea305c3c07a8c870113e44648c88ec484ef078550fd4f
+COPY --from=validate /harness/run.sh /harness/run.sh
+ENV NIX_REMOTE=local
+WORKDIR /source
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 CMD ["nix", "store", "info"]
+ENTRYPOINT ["/bin/sh", "/harness/run.sh"]
+CMD ["check"]
