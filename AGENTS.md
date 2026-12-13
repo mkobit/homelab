@@ -39,7 +39,7 @@ cp -rf source dest          # NOT: cp -r source dest
 
 ## Project overview
 
-Private, self-hosted home media server, personal cloud, and cold-storage NAS (`mkobit/homelab`), built for future expansion across homelab workloads.
+This project builds a private, low-power local cloud that runs apps at home and keeps media and other data under the owner's control. The owner uses these apps and accesses their data from a phone and other enrolled devices. Local storage supports these apps and keeps files for long-term storage. The system can host more services over time.
 Priorities: **Security (#1)** and **Durability (#1.5)**.
 
 ### Hard business rules (`BR-01`–`BR-07`)
