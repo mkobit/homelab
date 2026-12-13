@@ -19,7 +19,7 @@ The table below lists the six critical or high-severity gaps found in ADR 0003 a
 | `SEC-03` | `BR-01` | High | Allowing `tailscale0` in `trustedInterfaces` or as an exit node permits LAN RFC1918 pivoting. | Drop RFC1918, CGNAT, and link-local egress from `tailscale0` to LAN in `nftables` `forward`. |
 | `SEC-04` | `BR-01` | Medium | Tailscale policy HuJSON has no `keyExpiryDisabled` key; re-tagged nodes keep 180-day expiry. | Enroll tagged nodes with pre-tagged auth keys and monitor key expiry in health checks. |
 | `SEC-05` | `BR-02` | Critical | Podman uses `aardvark-dns` on bridge gateways, not `127.0.0.11`, risking ISP DNS leaks. | Disable bridge DNS on VPN networks or move `wg0` into `netns@vpn` with explicit `/etc/netns/vpn/resolv.conf`. |
-| `SEC-06` | `BR-02` | Critical | `dependsOn` starts containers before VPN readiness, and `127.0.0.1` differs across netns boundaries. | Couple lifecycle with `BindsTo=` + readiness gates and bridge `*arr` via a restricted proxy or `/30` management subnet. |
+| `SEC-06` | `BR-02` | Critical | `dependsOn` starts containers before VPN readiness, and `127.0.0.1` differs across netns boundaries. | Couple lifecycle with `BindsTo=` + readiness gates and bridge `*arr` via the restricted control bridge in ADR 0014. |
 
 ## Tailscale ACLs and HTTPS exposure (`BR-01`)
 
@@ -403,7 +403,7 @@ Every VPN implementation must close four specific leak paths:
 4. **Startup and restart race mitigation (`BindsTo=` + readiness gate)**:
    - On NixOS `oci-containers`, `dependsOn` creates `After=` and `Requires=`, which neither waits for WireGuard tunnel readiness nor stops dependents if `gluetun` restarts cleanly.
    - Bind `podman-qbittorrent.service` with `bindsTo = [ "wg-netns.service" ]; requires = [ "wg-netns.service" ]; after = [ "wg-netns.service" ];` (or `podman-gluetun.service` with `partOf` + `bindsTo`).
-   - Add an `ExecStartPost` check on `wg-netns.service` (or `podman-gluetun.service`) verifying `wg0` handshake or `podman healthcheck run gluetun` returns `0` before systemd marks the unit active.
+   - Verify fail-closed WireGuard isolation before starting dependent services. Check VPN connectivity separately. For the WireGuard readiness checks and socket lifecycle, see [ADR 0014](0014-torrent-control-plane-tcp-bridge.md#vpn-lifecycle-and-readiness).
 
 ### Control-plane isolation for `*arr` and `Prowlarr`
 
@@ -418,12 +418,12 @@ Two subtle implementation flaws break that assumption in rootful Podman:
 **Required control-plane architecture**:
 
 - Listen with qBittorrent WebUI exclusively on `127.0.0.1:8080` inside `netns@vpn` with authentication **forced on** (disable localhost auth bypass; store credentials via SOPS).
-- Bridge across the namespace boundary using a host `systemd-socket-proxyd` unit connected to a Unix domain socket (`/run/qbt-control/webui.sock`, `0660`, owned by a dedicated `qbt-ctrl` group) listening inside `netns@vpn` and forwarding to `127.0.0.1:8080`.
+- Bridge across the namespace boundary using a host `systemd-socket-proxyd` unit connected to a Unix domain socket (`/run/qbt-control/webui.sock`, `0660`, owned by a dedicated `qbt-ctrl` group) on the host and forwarding to `127.0.0.1:8080` inside `netns@vpn`. See [ADR 0014](0014-torrent-control-plane-tcp-bridge.md) for the TCP listeners.
 - Split `*arr` networking into two bridges so qBittorrent control stays isolated from WAN egress:
-  1. **Control bridge (`--internal`, `10.89.98.0/29`)**: Attach strictly `sonarr` and `radarr` to reach `10.89.98.1:8080` only.
+  1. **Control bridge (`--internal`, `10.89.98.0/29`)**: Attach only `sonarr`, `radarr`, and `lidarr` to reach `10.89.98.1:8080` only.
      Never attach `prowlarr`, `jellyfin`, `immich`, `navidrome`, `lanIf`, or `tailscale0` to this bridge.
      Drop any forwarding from `10.89.98.0/29` to `lanIf` or other bridges in `homelab-fw` `forward`.
-  2. **Outbound `podman-arr` egress bridge**: Attach `sonarr`, `radarr`, and `prowlarr` for outbound WAN lookups (`tcp:443` plus encrypted `systemd-resolved` DoT DNS).
+  2. **Outbound `podman-arr` egress bridge**: Attach `sonarr`, `radarr`, `lidarr`, and non-VPN `prowlarr` for outbound WAN lookups (`tcp:443` plus encrypted `systemd-resolved` DoT DNS).
      Drop all RFC1918, CGNAT, and link-local destinations in `homelab-fw` `forward`, and mirror allowed WAN egress in `networking.firewall.extraForwardRules`.
 - Admin UI access for qBittorrent goes strictly via `tag:admin-apps` (authenticated) or `ssh -L 8080:127.0.0.1:8080` from `autogroup:admin`.
 
@@ -431,7 +431,7 @@ Two subtle implementation flaws break that assumption in rootful Podman:
 Run `Prowlarr` **outside** `netns@vpn` on the outbound `podman-arr` egress bridge (`tcp:443` + encrypted DNS to WAN, with RFC1918 and CGNAT dropped).
 Never attach `Prowlarr` to the `--internal` `10.89.98.0/29` control bridge.
 `Prowlarr` performs HTTPS metadata queries only (zero P2P swarm traffic), avoids private-tracker VPN bans, and keeps `netns@vpn` minimal.
-Only move `Prowlarr` into `netns@vpn` (with a second Unix-socket proxy for `:9696`) if the operator uses public indexers exclusively and explicitly wants tracker HTTPS lookups hidden from the ISP.
+Only move `Prowlarr` into `netns@vpn` (with loopback-only application binding and the proxies in ADR 0014) if the operator uses public indexers exclusively and explicitly wants tracker HTTPS lookups hidden from the ISP.
 
 ### `BR-02` killswitch verification checklist
 
