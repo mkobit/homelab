@@ -2,7 +2,7 @@
 
 Status: **Accepted** (`homelab-xf8.3`)
 
-> **Note**: [docs/design/0005-network-security-verification.md](0005-network-security-verification.md) supersedes the `group:family -> tag:nas` and `*arr -> 127.0.0.1` guidance in this ADR.
+> [ADR 0005](0005-network-security-verification.md) defines the access zones and supersedes the torrent control-plane guidance below.
 
 ## Context
 
@@ -12,20 +12,13 @@ Household users (user + wife) and travel/guest devices need secure, low-friction
 
 ## Tailscale topology and ACLs
 
-- **Shared tailnet**: Use one Tailscale tailnet (Free tier supports 3 users / 100 devices) with the wife invited as a member user (`group:family`).
-- **Tags and grants**:
-  - `tag:nas` (`autogroup:admin`, key expiry disabled): NAS host / service sidecars.
-  - `tag:travel-tv` (`autogroup:admin`, key expiry disabled): Travel Google TV box.
-  - `autogroup:admin` -> `tag:nas:*` (SSH and admin UIs).
-  - `group:family` -> `tag:nas` media/HTTPS ports only (no SSH or admin UIs).
-  - `tag:travel-tv` -> `tag:nas` Jellyfin/music ports only (plus exit-node access if enabled).
-  - Remote friends: Tailscale **Node Sharing** on an isolated media node only (never Immich or admin).
-- **Eero LAN performance**: Connect the NAS via Ethernet to the main Eero gateway, allow UDP `41641` on the host firewall so Tailscale builds direct local tunnels without WAN hairpinning, and keep household devices off Eero Guest Wi-Fi.
+- Use one shared tailnet. Household members use enrolled phones and other devices to access the services their identity permits.
+- Apply the [tailnet policy](../../config/tailscale/policy.hujson) for household, admin, travel, and shared access. The host uses `tag:nas`. App sidecars use the access-zone tags defined in ADR 0005.
+- Connect the host by Ethernet to the main Eero gateway. Verify direct Tailscale connections from enrolled clients on the home LAN.
 
-## HTTPS exposure options (decision needed)
+## Private HTTPS
 
-1. **Per-service Tailscale sidecars (`tailscale serve`)**: Clean root URLs (`https://immich.<tailnet>.ts.net`) with zero external domain cost and clean node sharing (~20–30 MB RAM per sidecar).
-2. **Single `tag:nas` + Caddy + wildcard domain (DNS-01)**: One Tailscale node and clean subdomains, requires ~$10/yr domain and DNS API token in SOPS.
+Use Tailscale Serve on service sidecars, as accepted in `homelab-xf8.3`. An enrolled phone or other authorized device opens the app at its MagicDNS HTTPS name. The app listens on loopback on the host. ADR 0005 describes how the sidecars enforce access by zone.
 
 ## Torrent VPN isolation (`BR-02`)
 
