@@ -4,10 +4,15 @@
   imports = [
     ./storage.nix
     ../../modules/backups.nix
+    ../../modules/bazarr.nix
+    ../../modules/jellyfin.nix
     ../../modules/oci-policy.nix
     ../../modules/secrets.nix
     ../../modules/storage-zfs.nix
     ../../modules/tailscale.nix
+    ../../modules/tailscale-sidecar.nix
+    ../../modules/torrent-stack.nix
+    ../../modules/vpn-netns.nix
   ];
 
   networking.hostName = lib.mkDefault "nas";
