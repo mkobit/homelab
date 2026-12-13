@@ -81,6 +81,17 @@ Buy hardware in three phases so OS bring-up and burn-in complete before irreplac
 3. **Phase 3 — Hardware key (`~$58–$75`, optional)**: `YubiKey 5C NFC` (`$58` direct from Yubico) for `age-plugin-yubikey` custody.
    `ADR 0002` keeps KeePassXC as the Day-1 baseline until Phase 3 completes.
 
+## Provision the OS drive and HDD pool
+
+Use disko for the OS NVMe. Keep `homelab.storage.dataPoolDevices` empty for the bare-metal NAS.
+The optional disko definition for the HDD pool is active only when this list contains devices.
+After the HDD burn-in checks, the human operator creates the data pool manually.
+Keep `copies=1` on the pool's root dataset and inherit it on its child datasets.
+Use periodic `fstrim` for the mounted NVMe file systems and keep ZFS `autotrim` off for the HDD pool.
+
+Keep the HDDs outside disko's disk configuration during an OS reinstall. Import an existing pool.
+Do not run `zpool create`, disko's destructive modes, or a write-mode burn-in test on the disks of a populated pool.
+
 ## Verification gate checklist (before loading data)
 
 Complete every check below in order before loading household photos, documents, or backups.

@@ -102,16 +102,14 @@ in
         }) cfg.dataPoolDevices
       );
 
-      # Never set copies=2 on a 2-drive ZFS mirror.
       zpool.${poolName} = {
         type = "zpool";
         mode = poolMode;
-        options = {
-          ashift = "12";
-          autotrim = "on";
-        };
+        options.ashift = "12";
         rootFsOptions = {
           compression = "zstd";
+          # Child datasets inherit this setting. The mirror provides redundancy.
+          copies = "1";
           acltype = "posixacl";
           xattr = "sa";
           atime = "off";
