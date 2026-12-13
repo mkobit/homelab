@@ -14,6 +14,12 @@ The music architecture must satisfy five constraints:
 - Preserve the `20W–30W` idle power target, `<25 dBA` acoustics, and 32 GB RAM headroom by forbidding always-on local LLM daemons on the NAS.
 - Follow [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md)–[ADR 0008](0008-observability-and-logging.md) by exposing a per-service `enable` toggle and avoiding duplicate alerting or observability stacks.
 
+## Rollout order
+
+1. **Get music playback working at home.** Approve the music app and its access and storage settings in `homelab-m80.1`. Deploy a sample library and play it from an enrolled phone and another authorized device in `homelab-m80.6`.
+2. **Verify recovery before importing irreplaceable audio.** Complete the household-data sign-off in `homelab-fk3.10` and demonstrate recovery of sample audio and music app state in `homelab-m80.13`.
+3. **Design the integrations after playback works.** Decide how selected Spotify playlists sync in `homelab-m80.7` and which sources and requests qualify for automatic acquisition in `homelab-m80.9`. Keep playlist metadata ingest separate from audio acquisition.
+
 ## Music server comparison and v1 selection
 
 | Option | Status in v1 | Idle footprint | Audio & mobile UX | Rationale |
