@@ -57,6 +57,23 @@ let
     }
     // extra;
 
+  mkImportManagerOptions =
+    args:
+    mkServiceOptions (
+      args
+      // {
+        extra.readOnlyDownloads = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Mount /data/downloads read-only for copy imports. The downloader
+            keeps write access to staging. Disable this option if the manager
+            needs to move or delete staged files.
+          '';
+        };
+      }
+    );
+
   commonEnv = {
     PUID = toString cfg.puid;
     PGID = toString cfg.pgid;
@@ -81,7 +98,10 @@ let
         volumes = [
           "${cfg.configRoot}/${name}:/config"
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
-          "${cfg.dataRoot}/downloads:/data/downloads"
+          (
+            "${cfg.dataRoot}/downloads:/data/downloads"
+            + lib.optionalString (svcCfg.readOnlyDownloads or false) ":ro"
+          )
         ];
       };
     };
@@ -119,7 +139,7 @@ in
     dataRoot = lib.mkOption {
       type = lib.types.str;
       default = defaultDataRoot;
-      description = "Host media and downloads root shared for atomic hardlinks.";
+      description = "Host root for scoped media library and download mounts.";
     };
 
     tailscaleAdmin = {
@@ -181,19 +201,19 @@ in
       };
     };
 
-    radarr = mkServiceOptions {
+    radarr = mkImportManagerOptions {
       description = "Radarr movie manager";
       defaultImage = ociImage.catalog.radarr;
       defaultPort = 7878;
     };
 
-    sonarr = mkServiceOptions {
+    sonarr = mkImportManagerOptions {
       description = "Sonarr TV manager";
       defaultImage = ociImage.catalog.sonarr;
       defaultPort = 8989;
     };
 
-    lidarr = mkServiceOptions {
+    lidarr = mkImportManagerOptions {
       description = "Lidarr music manager";
       defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
