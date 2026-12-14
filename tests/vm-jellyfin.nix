@@ -7,6 +7,17 @@
   jellyfinModule ? ../modules/jellyfin.nix,
 }:
 
+let
+  fixtureImage = pkgs.dockerTools.buildImage {
+    name = "localhost/jellyfin-scope-fixture";
+    tag = "test";
+    copyToRoot = pkgs.busybox;
+    config.Cmd = [
+      "/bin/sleep"
+      "3600"
+    ];
+  };
+in
 pkgs.testers.runNixOSTest {
   name = "homelab-jellyfin";
 
@@ -27,6 +38,11 @@ pkgs.testers.runNixOSTest {
           pgid = 2002;
           cacheDir = "/var/lib/jellyfin/transcode %n cache";
           vaapi.enable = true;
+          librarySubdirs = [
+            "movies"
+            "tv"
+            "home-videos"
+          ];
         };
 
         users.groups = {
@@ -34,8 +50,25 @@ pkgs.testers.runNixOSTest {
           video.gid = lib.mkForce 612;
         };
 
-        # Avoid pulling OCI images inside the offline test VM.
-        systemd.services.podman-jellyfin.wantedBy = lib.mkForce [ ];
+        virtualisation.oci-containers.containers.jellyfin = {
+          autoStart = false;
+          image = lib.mkForce "localhost/jellyfin-scope-fixture:test";
+          imageFile = fixtureImage;
+          pull = "never";
+        };
+
+        systemd.tmpfiles.rules = [
+          "d /var/lib/media/movies 0770 2001 2002 -"
+          "d /var/lib/media/tv 0770 2001 2002 -"
+          "d /var/lib/media/home-videos 0770 2001 2002 -"
+          "d /var/lib/media/downloads 0755 root root -"
+          "d /var/lib/media/private 0755 root root -"
+          "f /var/lib/media/movies/sample 0660 2001 2002 - movie"
+          "f /var/lib/media/tv/sample 0660 2001 2002 - episode"
+          "f /var/lib/media/home-videos/sample 0660 2001 2002 - clip"
+          "f /var/lib/media/downloads/sample 0644 root root - staged"
+          "f /var/lib/media/private/sample 0644 root root - unrelated"
+        ];
       };
 
     nas_disabled =
@@ -62,15 +95,13 @@ pkgs.testers.runNixOSTest {
       nas.wait_for_unit("multi-user.target")
       nas_disabled.wait_for_unit("multi-user.target")
 
-      # Verify podman-jellyfin.service ExecStart script without pulling the OCI image.
+      # Verify the generated Podman service configuration.
       exec_start = nas.succeed("systemctl show -p ExecStart --value podman-jellyfin.service")
       exec_path = exec_start.split("path=")[1].split()[0].rstrip(";")
       jellyfin_unit = nas.succeed(f"cat {exec_path}")
       assert "127.0.0.1:8096:8096" in jellyfin_unit, "Expected loopback port binding 127.0.0.1:8096:8096"
-      assert ":/data" in jellyfin_unit, "Expected unified media hardlink mount :/data"
       image = "${nodes.nas.homelab.jellyfin.image}"
       assert re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+:[^:@]+@sha256:[0-9a-f]{64}", image), "Expected digest-pinned Jellyfin image"
-      assert image in jellyfin_unit, "Expected evaluated Jellyfin image reference in unit"
 
       assert "--user=2001:2002" in jellyfin_unit, "Expected configured process UID and primary GID"
       assert "PUID=" not in jellyfin_unit and "PGID=" not in jellyfin_unit, "Unexpected legacy UID/GID variables"
@@ -82,15 +113,30 @@ pkgs.testers.runNixOSTest {
       nas.succeed("stat -c '%u:%g' /var/lib/jellyfin/config | grep -qx '2001:2002'")
       nas.succeed("stat -c '%u:%g' '/var/lib/jellyfin/transcode %n cache' | grep -qx '2001:2002'")
 
+      # BR-01: the host firewall must not open Jellyfin's port before Podman starts it.
+      nas.fail("nft list ruleset | grep -q '8096'")
+
+      # Use a synthetic character device for the VA-API bind in the fixture.
+      nas.succeed("mkdir -p /dev/dri; test -c /dev/dri/renderD128 || mknod /dev/dri/renderD128 c 1 3")
+      nas.succeed("systemctl start podman-jellyfin")
+      published_port = nas.succeed("podman port jellyfin 8096/tcp").strip()
+      assert published_port == "127.0.0.1:8096", f"Expected loopback-only publication, got {published_port!r}"
+
+      for library in ("movies", "tv", "home-videos"):
+          nas.succeed(f"podman exec jellyfin test -r /data/{library}/sample")
+          nas.fail(f"podman exec jellyfin rm /data/{library}/sample")
+      nas.fail("podman exec jellyfin test -e /data/downloads/sample")
+      nas.fail("podman exec jellyfin test -e /data/private/sample")
+      nas.succeed("podman exec jellyfin touch /config/fixture-state /cache/fixture-state")
+      nas.succeed("test -f /var/lib/jellyfin/config/fixture-state")
+      nas.succeed("test -f '/var/lib/jellyfin/transcode %n cache/fixture-state'")
+
       # Verify Tailscale sidecar units are active and enabled.
       nas.wait_for_unit("tailscale-sidecar-jellyfin.service")
       nas.wait_for_unit("tailscale-sidecar-jellyfin-serve.service")
       nas.wait_for_unit("tailscale-sidecar-jellyfin-key-expiry-check.timer")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin.service")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin-key-expiry-check.timer")
-
-      # BR-01: port 8096 must never be opened in host nftables.
-      nas.fail("nft list ruleset | grep -q '8096'")
 
       # ADR 0006: disabled module must not register container or sidecar units.
       nas_disabled.fail("systemctl list-unit-files | grep -q podman-jellyfin")

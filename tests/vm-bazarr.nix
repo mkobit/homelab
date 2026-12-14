@@ -86,11 +86,14 @@ pkgs.testers.runNixOSTest {
       assert image in bazarr_unit, "Expected evaluated Bazarr image reference in unit"
       assert "/data/downloads" not in bazarr_unit, "Bazarr must not mount /data/downloads"
 
-      # Verify Jellyfin shares the /var/lib/media root.
+      # Verify Jellyfin can read the same movie and TV paths as Bazarr.
       jellyfin_exec_start = nas.succeed("systemctl show -p ExecStart --value podman-jellyfin.service")
       jellyfin_exec_path = jellyfin_exec_start.split("path=")[1].split()[0].rstrip(";")
       jellyfin_unit = nas.succeed(f"cat {jellyfin_exec_path}")
-      assert "/var/lib/media:/data" in jellyfin_unit, "Expected Jellyfin shared media mount /var/lib/media:/data"
+      assert "/var/lib/media/movies:/data/movies:ro" in jellyfin_unit, "Expected read-only movie playback"
+      assert "/var/lib/media/tv:/data/tv:ro" in jellyfin_unit, "Expected read-only TV playback"
+      assert "/var/lib/media:/data" not in jellyfin_unit, "Jellyfin must not mount the whole media root"
+      assert "${nodes.nas.homelab.jellyfin.image}" in jellyfin_unit, "Expected pinned Jellyfin image in unit"
 
       # Verify Tailscale sidecar units are active and enabled.
       nas.wait_for_unit("tailscale-sidecar-bazarr.service")
