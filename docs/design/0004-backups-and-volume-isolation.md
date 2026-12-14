@@ -17,7 +17,7 @@ Each service mounts only its own domain path/dataset so containers cannot read o
 | Photos | Immich (`RW`) | Yes | Yes (RO snapshot) | **Exclusion**: back up by default; isolate regenerable `thumbs` / `encoded-video` caches |
 | Music | Music server (`RO`/`RW`) | Yes | Yes (RO snapshot) | **Exclusion**: back up by default; `--exclude-if-present .nobackup` |
 | Documents & books | Docs / Ebooks (`RW`) | Yes | Yes (RO snapshot) | Irreplaceable personal files |
-| Movies, TV & downloads | Torrent + `*arr` + Jellyfin | Optional | **Inclusion only** | Keep downloads and media together for atomic hardlinks; excluded by default except explicitly marked keepers |
+| Movies, TV & downloads | Torrent + `*arr` + Jellyfin | Optional | **Inclusion only** | Use consistent staging and library paths with per-service access. Allow verified copies and use hardlinks where the scoped mounts support them. Exclude by default except for explicitly marked keepers |
 | App databases | NVMe SSD (`RW`) | N/A | Quiesced DB dump | Atomic `pg_dump -Fc` (Immich) and `sqlite3 .backup` (Navidrome/etc.) |
 
 ## Atomic DB-to-filesystem consistency (`pg_dump`)
