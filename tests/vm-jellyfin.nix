@@ -113,9 +113,14 @@ pkgs.testers.runNixOSTest {
       nas.succeed("stat -c '%u:%g' /var/lib/jellyfin/config | grep -qx '2001:2002'")
       nas.succeed("stat -c '%u:%g' '/var/lib/jellyfin/transcode %n cache' | grep -qx '2001:2002'")
 
+      # BR-01: the host firewall must not open Jellyfin's port before Podman starts it.
+      nas.fail("nft list ruleset | grep -q '8096'")
+
       # Use a synthetic character device for the VA-API bind in the fixture.
       nas.succeed("mkdir -p /dev/dri; test -c /dev/dri/renderD128 || mknod /dev/dri/renderD128 c 1 3")
       nas.succeed("systemctl start podman-jellyfin")
+      published_port = nas.succeed("podman port jellyfin 8096/tcp").strip()
+      assert published_port == "127.0.0.1:8096", f"Expected loopback-only publication, got {published_port!r}"
 
       for library in ("movies", "tv", "home-videos"):
           nas.succeed(f"podman exec jellyfin test -r /data/{library}/sample")
@@ -132,9 +137,6 @@ pkgs.testers.runNixOSTest {
       nas.wait_for_unit("tailscale-sidecar-jellyfin-key-expiry-check.timer")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin.service")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin-key-expiry-check.timer")
-
-      # BR-01: port 8096 must never be opened in host nftables.
-      nas.fail("nft list ruleset | grep -q '8096'")
 
       # ADR 0006: disabled module must not register container or sidecar units.
       nas_disabled.fail("systemctl list-unit-files | grep -q podman-jellyfin")
