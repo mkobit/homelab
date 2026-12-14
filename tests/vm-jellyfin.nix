@@ -89,6 +89,7 @@ pkgs.testers.runNixOSTest {
     { nodes, ... }:
     ''
       import re
+      import shlex
 
       start_all()
 
@@ -137,6 +138,38 @@ pkgs.testers.runNixOSTest {
       nas.wait_for_unit("tailscale-sidecar-jellyfin-key-expiry-check.timer")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin.service")
       nas.succeed("systemctl is-enabled tailscale-sidecar-jellyfin-key-expiry-check.timer")
+
+      path_aliases = (
+          (
+              "A playback library points to staging",
+              "/var/lib/media/movies",
+              "/var/lib/media/downloads",
+          ),
+          (
+              "Writable cache points into a playback library",
+              "/var/lib/jellyfin/transcode %n cache",
+              "/var/lib/media/tv",
+          ),
+      )
+      for description, path, target in path_aliases:
+          with subtest(description):
+              nas.succeed("systemctl stop podman-jellyfin")
+              mount_path = shlex.quote(path)
+              saved_path = shlex.quote(f"{path}.original")
+              nas.succeed(f"mv -f {mount_path} {saved_path}")
+              try:
+                  nas.succeed(f"ln -s {shlex.quote(target)} {mount_path}")
+                  nas.fail("systemctl start podman-jellyfin")
+                  running = nas.succeed("podman ps --filter 'name=^jellyfin$' --format '{{.Names}}'")
+                  assert running.strip() == "", f"Jellyfin is running with {path} linked to {target}"
+              finally:
+                  nas.succeed("systemctl stop podman-jellyfin")
+                  nas.succeed(f"rm -f {mount_path} && mv -f {saved_path} {mount_path}")
+
+              nas.succeed("systemctl reset-failed")
+              nas.succeed("systemctl start podman-jellyfin")
+              nas.succeed("podman exec jellyfin test -r /data/movies/sample")
+              nas.succeed("podman exec jellyfin test -f /cache/fixture-state")
 
       # ADR 0006: disabled module must not register container or sidecar units.
       nas_disabled.fail("systemctl list-unit-files | grep -q podman-jellyfin")

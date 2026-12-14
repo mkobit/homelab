@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 
@@ -28,6 +29,40 @@ let
     cfg.configDir
     cfg.cacheDir
   ];
+  librarySubdirs = lib.unique cfg.librarySubdirs;
+
+  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" ''
+    set -euo pipefail
+
+    realpath=${pkgs.coreutils}/bin/realpath
+
+    # A host without playback libraries may not have created the media root yet.
+    IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
+
+    for name in ${lib.escapeShellArgs librarySubdirs}; do
+      library_path="''${media_root%/}/$name"
+      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
+         [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
+        printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+        exit 1
+      fi
+    done
+
+    for state_path in ${lib.escapeShellArgs stateDirectories}; do
+      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
+         [[ ! -d "$resolved" ]]; then
+        printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
+        exit 1
+      fi
+
+      if [[ "$resolved" == "$media_root" ||
+            "$resolved" == "''${media_root%/}/"* ||
+            "$media_root" == "''${resolved%/}/"* ]]; then
+        printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
+        exit 1
+      fi
+    done
+  '';
 
   normalizePath =
     path:
@@ -116,9 +151,11 @@ in
       default = defaultDataRoot;
       description = ''
         Parent directory of the Jellyfin playback libraries. Create the
-        selected library directories before starting the service. Keep
-        Jellyfin state outside this media root. Use host paths without
-        symlinks or filesystem aliases that overlap the media and state paths.
+        selected library directories before starting the service. Startup
+        resolves host symlinks and requires each selected library to resolve
+        to its own directory under this root. Config and cache must resolve
+        outside this root, in directories that do not contain it. Keep host
+        bind mounts disjoint and paths stable while the service starts.
       '';
     };
 
@@ -236,6 +273,7 @@ in
     ];
 
     systemd.tmpfiles.rules = map stateDirectoryRule stateDirectories;
+    systemd.services.podman-jellyfin.serviceConfig.ExecStartPre = lib.mkBefore [ "${checkMountPaths}" ];
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -248,7 +286,7 @@ in
             "${cfg.configDir}:/config"
             "${cfg.cacheDir}:/cache"
           ]
-          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") (lib.unique cfg.librarySubdirs);
+          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs;
           environment = {
             TZ = cfg.timezone;
           }
