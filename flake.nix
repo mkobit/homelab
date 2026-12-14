@@ -54,6 +54,7 @@
         bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
         jellyfin = ./modules/jellyfin.nix;
+        nas-production = ./hosts/nas/production.nix;
         oci-policy = ./modules/oci-policy.nix;
         tailscale = ./modules/tailscale.nix;
         tailscale-sidecar = ./modules/tailscale-sidecar.nix;
@@ -142,6 +143,12 @@
           assert evalImage "lscr.io/linuxserver/bazarr:1.5.2@${digest}";
           assert lib.all (image: !(evalImage image)) rejected;
           pkgs.runCommand "oci-image-policy-check" { } "touch $out";
+
+        nas-production = import ./tests/nas-production.nix {
+          inherit pkgs;
+          fixture = self.nixosConfigurations.nas;
+          productionModule = self.nixosModules.nas-production;
+        };
 
         vm-smoke = pkgs.testers.runNixOSTest {
           name = "nas-vm-smoke";
