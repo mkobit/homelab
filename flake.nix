@@ -212,6 +212,13 @@
           backupsModule = ./modules/backups.nix;
         };
 
+        vm-arr-media-paths = import ./tests/vm-arr-media-paths.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          vpnNetnsModule = ./modules/vpn-netns.nix;
+          torrentStackModule = ./modules/torrent-stack.nix;
+        };
+
         vm-torrent-vpn = import ./tests/vm-torrent-vpn.nix {
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
