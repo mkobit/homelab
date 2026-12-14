@@ -21,6 +21,11 @@ let
 in
 assert builtins.isString fixture.config.system.build.toplevel.drvPath;
 assert !(productionEvaluates { homelab.storage.bootDevice = bootDevice; });
+assert
+  !(productionEvaluates {
+    networking.hostId = "DEADBEEF";
+    homelab.storage.bootDevice = bootDevice;
+  });
 assert !(productionEvaluates { networking.hostId = "1234abcd"; });
 assert productionEvaluates {
   networking.hostId = "1234abcd";
