@@ -15,11 +15,9 @@ let
       "3600"
     ];
   };
-in
-pkgs.testers.runNixOSTest {
-  name = "homelab-arr-media-paths";
 
-  nodes.nas =
+  mediaNode =
+    readOnlyDownloads:
     { lib, ... }:
     {
       imports = [
@@ -28,10 +26,24 @@ pkgs.testers.runNixOSTest {
         torrentStackModule
       ];
 
-      homelab.torrentStack = {
-        enable = true;
-        qbittorrent.enable = false;
-        prowlarr.enable = false;
+      homelab = {
+        vpnNetns = {
+          enable = true;
+          autoStart = false;
+          configFile = "/run/fixture-wg.conf";
+          addresses = [ "10.200.0.2/24" ];
+        };
+
+        torrentStack = {
+          enable = true;
+          leakCheck.enable = false;
+          prowlarr.enable = false;
+        }
+        // lib.optionalAttrs readOnlyDownloads {
+          radarr.readOnlyDownloads = true;
+          sonarr.readOnlyDownloads = true;
+          lidarr.readOnlyDownloads = true;
+        };
       };
 
       virtualisation.oci-containers.containers =
@@ -40,6 +52,7 @@ pkgs.testers.runNixOSTest {
             "radarr"
             "sonarr"
             "lidarr"
+            "qbittorrent"
           ]
           (_: {
             autoStart = false;
@@ -68,25 +81,56 @@ pkgs.testers.runNixOSTest {
       ];
     };
 
-  testScript = ''
-    nas.wait_for_unit("multi-user.target")
+in
+pkgs.testers.runNixOSTest {
+  name = "homelab-arr-media-paths";
 
-    libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
-    for service, library in libraries.items():
-        with subtest(f"{service} imports through its own library path"):
-            nas.succeed(f"systemctl start podman-{service}")
-            nas.succeed(
-                f"podman exec --user 1000:1000 {service} "
-                f"cp /data/downloads/source /data/{library}/imported"
-            )
-            nas.succeed(
-                f"cmp /var/lib/media/downloads/source /var/lib/media/{library}/imported"
-            )
-            for sibling in sorted({"movies", "tv", "music", "config"} - {library}):
-                nas.fail(f"podman exec {service} cat /data/{sibling}/private")
-            nas.fail(f"podman exec {service} cat /data/.private/sample")
-            nas.succeed(f"podman exec {service} mkdir /data/unexpected")
-            nas.succeed("test ! -e /var/lib/media/unexpected")
-            nas.succeed(f"systemctl stop podman-{service}")
-  '';
+  nodes = {
+    nas = mediaNode true;
+    nas_writable = mediaNode false;
+  };
+
+  testScript =
+    { nodes, ... }:
+    assert
+      nodes.nas.virtualisation.oci-containers.containers.qbittorrent.volumes == [
+        "/var/lib/torrent-stack/qbittorrent:/config"
+        "/var/lib/media/downloads:/data/downloads"
+        "/etc/netns/vpn/resolv.conf:/etc/resolv.conf:ro"
+      ];
+    ''
+      start_all()
+      nas.wait_for_unit("multi-user.target")
+      nas_writable.wait_for_unit("multi-user.target")
+
+      libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
+      for service, library in libraries.items():
+          with subtest(f"{service} copies read-only staging into its own library"):
+              nas.succeed(f"systemctl start podman-{service}")
+              container = f"podman exec --user 1000:1000 {service}"
+              nas.succeed(
+                  f"{container} cp /data/downloads/source /data/{library}/imported"
+              )
+              nas.succeed(
+                  f"cmp /var/lib/media/downloads/source /var/lib/media/{library}/imported"
+              )
+              nas.fail(f"{container} sh -c 'echo changed >> /data/downloads/source'")
+              nas.fail(f"{container} rm /data/downloads/source")
+              nas.succeed("grep -qx sample /var/lib/media/downloads/source")
+              for sibling in sorted({"movies", "tv", "music", "config"} - {library}):
+                  nas.fail(f"podman exec {service} cat /data/{sibling}/private")
+                  nas.fail(f"podman exec {service} touch /data/{sibling}/unexpected")
+              nas.fail(f"podman exec {service} cat /data/.private/sample")
+              nas.succeed(f"podman exec {service} mkdir /data/unexpected")
+              nas.succeed("test ! -e /var/lib/media/unexpected")
+              nas.succeed(f"systemctl stop podman-{service}")
+
+      with subtest("default manager staging stays writable"):
+          nas_writable.succeed("systemctl start podman-radarr")
+          nas_writable.succeed(
+              "podman exec --user 1000:1000 radarr sh -c "
+              "'echo writable > /data/downloads/default-mode'"
+          )
+          nas_writable.succeed("grep -qx writable /var/lib/media/downloads/default-mode")
+    '';
 }
