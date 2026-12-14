@@ -24,6 +24,32 @@ let
     in
     "d ${escapedPath} :0750 :${toString cfg.puid} :${toString cfg.pgid} -";
 
+  stateDirectories = lib.unique [
+    cfg.configDir
+    cfg.cacheDir
+  ];
+
+  normalizePath =
+    path:
+    lib.foldl' (
+      components: component:
+      if component == ".." then
+        if components == [ ] then [ ] else lib.init components
+      else if component == "" || component == "." then
+        components
+      else
+        components ++ [ component ]
+    ) [ ] (lib.splitString "/" path);
+
+  pathsOverlap =
+    left: right:
+    let
+      leftParts = normalizePath left;
+      rightParts = normalizePath right;
+    in
+    lib.take (builtins.length leftParts) rightParts == leftParts
+    || lib.take (builtins.length rightParts) leftParts == rightParts;
+
   defaultDataRoot =
     if (config.homelab.storage.dataPoolMountpoint or null) != null then
       "${config.homelab.storage.dataPoolMountpoint}/media"
@@ -88,7 +114,37 @@ in
     dataRoot = lib.mkOption {
       type = lib.types.str;
       default = defaultDataRoot;
-      description = "Host media root mounted at /data for unified ZFS hardlinks.";
+      description = ''
+        Parent directory of the Jellyfin playback libraries. Create the
+        selected library directories before starting the service. Keep
+        Jellyfin state outside this media root. Use host paths without
+        symlinks or filesystem aliases that overlap the media and state paths.
+      '';
+    };
+
+    librarySubdirs = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.addCheck (lib.types.strMatching "[^/,:[:cntrl:]]+") (
+          name:
+          !(builtins.elem name [
+            "."
+            ".."
+            "downloads"
+            "config"
+          ])
+        )
+      );
+      default = [
+        "movies"
+        "tv"
+      ];
+      description = ''
+        Top-level library directories under dataRoot. Each directory mounts
+        read-only at /data/<name>. List existing alternate top-level
+        directories here to preserve their container paths. Include only
+        directories that Jellyfin needs for playback. The downloads
+        and config names are reserved.
+      '';
     };
 
     environmentFiles = lib.mkOption {
@@ -162,6 +218,10 @@ in
         message = "homelab.jellyfin.environmentFiles must not reference /nix/store paths (BR-03).";
       }
       {
+        assertion = lib.all (directory: !(pathsOverlap directory cfg.dataRoot)) stateDirectories;
+        message = "Jellyfin configDir and cacheDir must be separate from dataRoot.";
+      }
+      {
         assertion = !cfg.vaapi.enable || !cfg.vaapi.enableAv1Decode;
         message = "homelab.jellyfin.vaapi.enableAv1Decode must be false when VA-API is enabled on AMD Vega iGPUs.";
       }
@@ -175,12 +235,7 @@ in
       }
     ];
 
-    systemd.tmpfiles.rules = map stateDirectoryRule (
-      lib.unique [
-        cfg.configDir
-        cfg.cacheDir
-      ]
-    );
+    systemd.tmpfiles.rules = map stateDirectoryRule stateDirectories;
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -192,8 +247,8 @@ in
           volumes = [
             "${cfg.configDir}:/config"
             "${cfg.cacheDir}:/cache"
-            "${cfg.dataRoot}:/data"
-          ];
+          ]
+          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") (lib.unique cfg.librarySubdirs);
           environment = {
             TZ = cfg.timezone;
           }
