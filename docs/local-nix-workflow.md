@@ -93,6 +93,20 @@ The flake check evaluates the production module with a synthetic host ID and
 boot path. It checks that each missing setting fails on its own and that both
 synthetic settings pass together. Evaluation does not access any disk.
 
+For an offline preflight, evaluate the build output from the operator's flake
+configuration. That configuration must import the base NAS and production
+modules, along with the operator's hardware settings, including the real host
+ID and boot device. Replace `<operator flake>` and `<name>` with the flake
+reference and NixOS configuration name.
+
+```bash
+nix eval --raw --no-update-lock-file \
+  '<operator flake>#nixosConfigurations.<name>.config.system.build.homelabProduction.drvPath'
+```
+
+This evaluates the system toplevel derivation and its production assertions.
+It does not build or deploy the system and does not access live infrastructure.
+
 ## Local QEMU VM harness
 
 Use the `nas-vm` profile in [hosts/nas-vm/default.nix](../hosts/nas-vm/default.nix) to test the NAS configuration locally without hardware or secrets.

@@ -1,6 +1,8 @@
 { config, lib, ... }:
 
 {
+  system.build.homelabProduction = config.system.build.toplevel;
+
   assertions = [
     {
       assertion = config.networking.hostId != null && lib.toLower config.networking.hostId != "deadbeef";
