@@ -73,6 +73,22 @@ let
     set -euo pipefail
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link show dev "${cfg.interfaceName}" | grep -q 'UP'
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route show default dev "${cfg.interfaceName}" | grep -q '^default'
+
+    # Traffic to the VPN resolver triggers a handshake even without PersistentKeepalive.
+    # Verify the handshake on the new interface without requiring an ICMP reply.
+    for ((attempt = 0; attempt < 15; attempt++)); do
+      ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" \
+        ${pkgs.iputils}/bin/ping -n -I "${cfg.interfaceName}" -c 1 -W 1 -- \
+        ${lib.escapeShellArg (builtins.head (cfg.dnsServers ++ [ "" ]))} >/dev/null 2>&1 || true
+      if ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" \
+        ${pkgs.wireguard-tools}/bin/wg show "${cfg.interfaceName}" latest-handshakes \
+        | ${pkgs.gawk}/bin/awk '$2 > 0 { ready = 1 } END { exit !ready }'; then
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "No WireGuard handshake before the VPN readiness deadline." >&2
+    exit 1
   '';
 in
 {
@@ -214,7 +230,7 @@ in
           RemainAfterExit = true;
           ExecStart = wgUpScript;
           ExecStartPost = wgVerifyScript;
-          ExecStop = "-${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName}";
+          ExecStopPost = "-${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName}";
         };
       };
     }

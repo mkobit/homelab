@@ -62,12 +62,22 @@ pkgs.testers.runNixOSTest {
 
         # Prevent offline VM boot from attempting OCI image pulls from lscr.io.
         systemd.services = {
-          podman-qbittorrent.wantedBy = lib.mkForce [ ];
+          podman-qbittorrent = {
+            wantedBy = lib.mkForce [ ];
+            # Record when the real unit dependencies allow startup, then skip the OCI pull.
+            serviceConfig.ExecCondition = pkgs.writeShellScript "check-qbittorrent-startup" ''
+              touch /run/qbittorrent-startup-allowed
+              exit 1
+            '';
+          };
           podman-prowlarr.wantedBy = lib.mkForce [ ];
           podman-radarr.wantedBy = lib.mkForce [ ];
           podman-sonarr.wantedBy = lib.mkForce [ ];
           podman-lidarr.wantedBy = lib.mkForce [ ];
         };
+
+        # The test controls when the leak check starts.
+        systemd.timers.vpn-ip-leak-check.wantedBy = lib.mkForce [ ];
 
         environment.systemPackages = with pkgs; [
           bash
@@ -152,14 +162,6 @@ pkgs.testers.runNixOSTest {
         "AllowedIPs = 10.200.0.2/32\n"
     )
     vpn_peer.succeed(
-        "cat <<'EOF' > /run/wg-peer.conf\n" + peer_conf + "EOF\n"
-        "ip link add wg0 type wireguard\n"
-        "wg setconf wg0 /run/wg-peer.conf\n"
-        "ip addr add 10.200.0.1/24 dev wg0\n"
-        "ip link set wg0 up"
-    )
-
-    vpn_peer.succeed(
         "nft -f - <<'EOF'\n"
         "table inet leak-trap {\n"
         "  chain input {\n"
@@ -209,10 +211,25 @@ pkgs.testers.runNixOSTest {
     )
     nas.succeed(
         "cat <<'EOF' > /run/wg-vpn.conf\n" + nas_conf + "EOF\n"
-        "chmod 600 /run/wg-vpn.conf\n"
-        "systemctl start wg-netns.service"
+        "chmod 600 /run/wg-vpn.conf"
     )
-    nas.wait_for_unit("wg-netns.service")
+
+    with subtest("Torrent startup waits for a reachable WireGuard peer"):
+        nas.fail("systemctl start podman-qbittorrent.service")
+        nas.fail("test -e /run/qbittorrent-startup-allowed")
+        nas.fail("ip -n vpn link show dev wg0")
+        nas.succeed(f"curl --fail --max-time 5 http://{peer_wan_ip}:8081/ip")
+
+        vpn_peer.succeed(
+            "cat <<'EOF' > /run/wg-peer.conf\n" + peer_conf + "EOF\n"
+            "ip link add wg0 type wireguard\n"
+            "wg setconf wg0 /run/wg-peer.conf\n"
+            "ip addr add 10.200.0.1/24 dev wg0\n"
+            "ip link set wg0 up"
+        )
+        nas.succeed("systemctl start podman-qbittorrent.service")
+        nas.wait_for_unit("wg-netns.service")
+        nas.succeed("test -e /run/qbittorrent-startup-allowed")
 
     with subtest("torrentStack systemd unit wiring"):
         nas.fail("systemctl cat podman-bazarr.service")
