@@ -2,6 +2,7 @@
 
 {
   imports = [
+    ./hardware.nix
     ./storage.nix
     ../../modules/backups.nix
     ../../modules/bazarr.nix
