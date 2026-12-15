@@ -5,30 +5,43 @@
 }:
 
 let
-  productionEvaluates =
+  bootDevice = "/dev/disk/by-id/synthetic-nas-boot";
+
+  productionFor =
+    hardwareSettings:
+    fixture.extendModules {
+      modules = [
+        productionModule
+        hardwareSettings
+      ];
+    };
+
+  hasProductionOutput =
+    configuration: builtins.hasAttr "homelabProduction" configuration.config.system.build;
+
+  productionOutputEvaluates =
     hardwareSettings:
     let
-      production = fixture.extendModules {
-        modules = [
-          productionModule
-          hardwareSettings
-        ];
-      };
+      production = productionFor hardwareSettings;
     in
-    (builtins.tryEval production.config.system.build.toplevel.drvPath).success;
+    (builtins.tryEval production.config.system.build.homelabProduction.drvPath).success;
 
-  bootDevice = "/dev/disk/by-id/synthetic-nas-boot";
+  validProduction = productionFor {
+    networking.hostId = "1234abcd";
+    homelab.storage.bootDevice = bootDevice;
+  };
 in
 assert builtins.isString fixture.config.system.build.toplevel.drvPath;
-assert !(productionEvaluates { homelab.storage.bootDevice = bootDevice; });
+assert !(hasProductionOutput fixture);
+assert !(productionOutputEvaluates { networking.hostId = "1234abcd"; });
 assert
-  !(productionEvaluates {
+  !(productionOutputEvaluates {
     networking.hostId = "DEADBEEF";
     homelab.storage.bootDevice = bootDevice;
   });
-assert !(productionEvaluates { networking.hostId = "1234abcd"; });
-assert productionEvaluates {
-  networking.hostId = "1234abcd";
-  homelab.storage.bootDevice = bootDevice;
-};
+assert !(productionOutputEvaluates { homelab.storage.bootDevice = bootDevice; });
+assert (hasProductionOutput validProduction);
+assert
+  validProduction.config.system.build.homelabProduction.drvPath
+  == validProduction.config.system.build.toplevel.drvPath;
 pkgs.runCommand "nas-production-check" { } "touch $out"
