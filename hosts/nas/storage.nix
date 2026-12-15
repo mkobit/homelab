@@ -33,6 +33,9 @@
   config = {
     boot.loader.systemd-boot.enable = lib.mkDefault true;
 
+    # Use periodic file system TRIM for the OS NVMe.
+    services.fstrim.enable = true;
+
     fileSystems."/" = {
       device = lib.mkDefault "/dev/disk/by-label/nixos";
       fsType = lib.mkDefault "ext4";
