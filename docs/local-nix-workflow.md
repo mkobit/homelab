@@ -82,6 +82,17 @@ Use `openshell` with a Nix sandbox image as an alternative to raw `docker run` m
 - Copy only the needed repository files into the sandbox workspace, or run `nix flake check --no-build` inside the sandbox.
 - Export only reviewed `flake.lock` changes back to your working tree.
 
+## Check the production storage settings without hardware
+
+For a production NAS, extend the base NAS configuration with
+`nixosModules.nas-production` and the operator's hardware settings. The module
+requires a unique ZFS host ID and a boot device. The existing `nas` and `nas-vm`
+outputs remain fixtures for pre-hardware checks.
+
+The flake check evaluates the production module with a synthetic host ID and
+boot path. It checks that each missing setting fails on its own and that both
+synthetic settings pass together. Evaluation does not access any disk.
+
 ## Local QEMU VM harness
 
 Use the `nas-vm` profile in [hosts/nas-vm/default.nix](../hosts/nas-vm/default.nix) to test the NAS configuration locally without hardware or secrets.
