@@ -20,3 +20,4 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+.scratch/
