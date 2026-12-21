@@ -1,5 +1,5 @@
 [tools]
-"github:gastownhall/beads" = "1.3.2"
+"github:gastownhall/beads" = "1.4.2"
 
 [settings]
 locked = true
