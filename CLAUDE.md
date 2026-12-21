@@ -1,4 +1,3 @@
-# Project Instructions for AI Agents
+# Project instructions for AI agents
 
-See [AGENTS.md](AGENTS.md) for business rules (`BR-01`–`BR-07`), git commit guidance, Beads (`bd`) workflow, documentation links, and agent authority boundaries.
-See [docs/beads-taxonomy.md](docs/beads-taxonomy.md) for issue types, labels, and `.beads/formulas/`.
+See [AGENTS.md](AGENTS.md) for all repository instructions, business rules (`BR-01`–`BR-07`), technical pitfalls, documentation links, and agent authority boundaries.

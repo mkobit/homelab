@@ -1,45 +1,15 @@
-# Agent Instructions
+# Agent instructions
 
-This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context, or read `.agents/skills/beads/SKILL.md`.
+This project uses `bd` (Beads) for issue tracking. Run `bd prime` for workflow context, or read [.agents/skills/beads/SKILL.md](.agents/skills/beads/SKILL.md).
 
-- Use `bd` for all task tracking; do not create markdown TODO lists.
+- Use `bd` for task tracking; do not create markdown TODO lists.
 - Use `bd remember` for persistent knowledge; do not create `MEMORY.md` files.
-- **Git commits and sync**: Commit small, verified units of work when a task is decided and complete (use sentence-case commit messages). Sync Beads with `bd dolt push` and push/open a PR to `origin` when work is ready for CI and merge.
-
-```bash
-bd ready                # Find available work
-bd show <id>            # View issue details
-bd update <id> --claim  # Claim work
-bd close <id>           # Complete work
-```
-
-## Non-Interactive Shell Commands
-
-**ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
-
-Shell commands like `cp`, `mv`, and `rm` may be aliased to include `-i` (interactive) mode on some systems, causing the agent to hang indefinitely waiting for y/n input.
-
-**Use these forms instead:**
-```bash
-# Force overwrite without prompting
-cp -f source dest           # NOT: cp source dest
-mv -f source dest           # NOT: mv source dest
-rm -f file                  # NOT: rm file
-
-# For recursive operations
-rm -rf directory            # NOT: rm -r directory
-cp -rf source dest          # NOT: cp -r source dest
-```
-
-**Other commands that may prompt:**
-- `scp` - use `-o BatchMode=yes` for non-interactive
-- `ssh` - use `-o BatchMode=yes` to fail instead of prompting
-- `apt-get` - use `-y` flag
-- `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
+- Commit small, verified units of work when a task is decided and complete. Use sentence-case commit messages.
+- Sync Beads with `bd dolt push` and push/open a PR to `origin` when work is ready for CI and merge.
 
 ## Project overview
 
-This project builds a private, low-power local cloud that runs apps at home and keeps media and other data under the owner's control. The owner uses these apps and accesses their data from a phone and other enrolled devices. Local storage supports these apps and keeps files for long-term storage. The system can host more services over time.
+This project builds a private, low-power local cloud that runs household apps and keeps media and other data under the owner's control.
 Priorities: **Security (#1)** and **Durability (#1.5)**.
 
 ### Hard business rules (`BR-01`–`BR-07`)
@@ -54,9 +24,9 @@ Priorities: **Security (#1)** and **Durability (#1.5)**.
 
 ### Technical pitfalls to guard against
 
-- Do not set `copies=2` on a 2-drive ZFS mirror.
+- Do not set `copies=2` on a 2-drive ZFS mirror (gives no extra drive-failure protection over the mirror).
 - Do not configure Intel QuickSync on an AMD APU (use AMD VA-API `/dev/dri/renderD128`; disable AV1 hardware decode on Vega).
-- Do not add high-idle enterprise SAS3 HBAs (blows the 20W–30W target).
+- Do not add high-idle enterprise SAS3 HBAs (exceeds the 20W–30W target).
 - Do not hardcode device paths, disk IDs, or mount points before hardware procurement.
 
 ### Key documentation
