@@ -23,4 +23,6 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 
 - [Safe local Nix evaluation workflow](../local-nix-workflow.md)
 
+- [Travel TV runbook](../travel-tv-runbook.md)
+
 - [Local cloud requirements for apps, media, and networking](local-cloud-requirements.md)
