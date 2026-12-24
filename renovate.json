@@ -4,7 +4,6 @@
   "enabledManagers": ["github-actions", "dockerfile", "nix", "custom.regex"],
   "automerge": false,
   "platformAutomerge": false,
-  "dependencyDashboard": { "enabled": true },
   "semanticCommits": "enabled",
   "prConcurrentLimit": 4,
   "minimumReleaseAge": "21 days",

@@ -109,7 +109,7 @@ Renovate replaces Dependabot for all ecosystems in this repository.
 Run Renovate from [.github/workflows/renovate.yml](../../.github/workflows/renovate.yml) with the existing dedicated Renovate GitHub App.
 Do not create a new App and do not use a personal access token.
 The job uses a token for `mkobit/homelab` only, from the `renovate` environment, which must permit `main` only.
-The token has write access to contents, pull requests, issues, and workflows.
+The token has write access to contents, pull requests, and workflows.
 The workflow write access lets Renovate update action pins. It also lets a compromised Renovate image change CI, so the image is pinned by digest and its updates are manual.
 Do not add `CODEOWNERS`: the repository has one owner, so it adds no review gate.
 Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale keys, or private `age` keys.

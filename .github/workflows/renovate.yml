@@ -84,7 +84,6 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write # Update pinned actions in workflow files.
-          permission-issues: write # Dependency dashboard.
           permission-vulnerability-alerts: read # Security updates.
           permission-checks: read
           permission-statuses: read
