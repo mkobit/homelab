@@ -28,6 +28,11 @@
   ],
   "packageRules": [
     {
+      "description": "Nix 2.36 cannot unpack sources with all capabilities dropped (tools/local-nix).",
+      "matchPackageNames": ["docker.io/nixos/nix"],
+      "allowedVersions": "<2.36"
+    },
+    {
       "description": "CI does not pull or run these images, so all updates are manual.",
       "matchDatasources": ["docker"],
       "groupName": "container images",
