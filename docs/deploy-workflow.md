@@ -11,7 +11,7 @@ This procedure is not yet verified on NAS hardware.
 On the workstation:
 
 - Linux `x86_64` with `nix` (flakes enabled), `jq`, `ssh`, and `timeout`.
-- `nixos-rebuild` from NixOS 26.05. The script uses its `--sudo` option.
+- `nixos-rebuild` from NixOS 26.11. The script uses its `--sudo` option.
 - A private operator flake. Its NixOS configuration imports the base NAS modules,
   `nixosModules.nas-production`, and the real hardware settings. See
   [the offline preflight](local-nix-workflow.md#check-the-production-storage-settings-without-hardware).
