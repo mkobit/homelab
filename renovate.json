@@ -1,0 +1,73 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["dockerfile", "nix", "custom.regex"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "semanticCommits": "enabled",
+  "prConcurrentLimit": 4,
+  "minimumReleaseAge": "21 days",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false,
+    "schedule": ["at any time"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^config/images\\.json$/"],
+      "matchStrings": ["\"[^\"]+\"\\s*:\\s*\"(?<depName>[^\"@:]+):(?<currentValue>[^\"@:]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "CI does not pull or run these images, so all updates are manual.",
+      "matchDatasources": ["docker"],
+      "groupName": "container images",
+      "semanticCommitType": "build",
+      "automerge": false
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAge": "14 days"
+    },
+    {
+      "description": "ghcr.io and lscr.io give no release timestamps (ADR 0013). The cooldown cannot apply to them.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/**", "lscr.io/**"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "lscr.io keeps old tags from a different version scheme.",
+      "matchPackageNames": ["lscr.io/linuxserver/lidarr"],
+      "allowedVersions": "<8"
+    },
+    {
+      "matchPackageNames": ["lscr.io/linuxserver/qbittorrent"],
+      "allowedVersions": "<14"
+    },
+    {
+      "description": "This image gets the App token. Pull request CI does not run it with it.",
+      "matchPackageNames": ["ghcr.io/renovatebot/renovate"],
+      "groupName": "renovate runner",
+      "semanticCommitType": "ci",
+      "automerge": false
+    },
+    {
+      "description": "Flake inputs are manual. Git refs give no release timestamps.",
+      "matchManagers": ["nix"],
+      "groupName": "nix flake inputs",
+      "semanticCommitType": "build",
+      "minimumReleaseAge": null,
+      "automerge": false
+    }
+  ]
+}
