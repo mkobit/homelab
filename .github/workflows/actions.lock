@@ -6,6 +6,9 @@ workflows:
     '.github/workflows/backup-tests.yml':
         - 'actions/checkout@v4.4.0'
         - 'cachix/install-nix-action@v30'
+    '.github/workflows/deploy-tests.yml':
+        - 'actions/checkout@v4.4.0'
+        - 'cachix/install-nix-action@v30'
     '.github/workflows/nix-check.yml':
         - 'actions/checkout@v4.4.0'
         - 'cachix/install-nix-action@v30'
