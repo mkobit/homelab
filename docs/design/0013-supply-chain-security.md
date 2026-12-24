@@ -57,7 +57,9 @@ If a rebuild fails due to a pruned upstream digest, re-pin the tag digest in `co
 
 ## GitHub Actions and CI tool pinning
 
-Pin every `uses:` reference in `.github/workflows/*.yml` to a full 40-character commit SHA with an inline version comment (for example `# v4.2.2`).
+Refer to each action by its version tag in `uses:`, with no version comment.
+[`actions.lock`](../../.github/workflows/actions.lock) pins each tag to a commit SHA. Update it with `gh actions-lock`.
+The `actions-lock` job in `static-ci.yml` runs `gh actions-lock --verify`.
 
 Extend [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md) workflow hardening across [static-ci.yml](../../.github/workflows/static-ci.yml), [policy-invariants.yml](../../.github/workflows/policy-invariants.yml), [nix-check.yml](../../.github/workflows/nix-check.yml), [sops-check.yml](../../.github/workflows/sops-check.yml), and [backup-tests.yml](../../.github/workflows/backup-tests.yml):
 - Set top-level `permissions: {}` and explicit minimal job-level `permissions: { contents: read }`.
@@ -98,26 +100,52 @@ Prefer NixOS native packages from `nixpkgs` over OCI containers when an upstream
 
 ## Automated update cadence and release cooldown
 
-Use Renovate (`renovate.json`) for automated dependency updates because Dependabot does not natively update `flake.lock` or `config/images.json` OCI digests.
+Amended 2026-12-24 (`homelab-y7l`).
+The owner decisions of 2026-12-22 replace the hosted Mend app, the 7-day cooldown, and the rule that all merges are manual.
 
-### Trust boundary and decision (`homelab-67x.2`)
+Use Renovate for automated dependency updates because Dependabot does not natively update `config/images.json` OCI digests.
+Renovate updates container images and Nix inputs.
+Dependabot updates GitHub Actions and `actions.lock` only ([.github/dependabot.yml](../../.github/dependabot.yml)), so Renovate needs no workflow write access.
+Each dependency has one owner.
 
-Use the hosted Mend Renovate GitHub App scoped strictly to `mkobit/homelab`.
-Do not self-host Renovate.
-Enforce `automerge: false` and required CI checks on `main`; the sole maintainer reviews and merges every Renovate PR.
+### Trust boundary
+
+Run Renovate from [.github/workflows/renovate.yml](../../.github/workflows/renovate.yml) with the existing dedicated Renovate GitHub App.
+Do not create a new App and do not use a personal access token.
+The job uses a token for `mkobit/homelab` only, from the `renovate` environment, which must permit `main` only.
+The token has write access to contents and pull requests.
+It cannot change workflow files. The image is pinned by digest in [.github/renovate.Dockerfile](../../.github/renovate.Dockerfile) and its updates are manual.
 Do not add `CODEOWNERS`: the repository has one owner, so it adds no review gate.
 Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale keys, or private `age` keys.
 
-### Managers, cooldown, and schedule
+[renovate.json](../../renovate.json) holds the update policy.
+[.github/renovate-global.json](../../.github/renovate-global.json) limits what the runner can do with its token.
 
-Configure Renovate with a weekly schedule (Monday morning UTC), grouped PRs per ecosystem, and `prConcurrentLimit: 4`:
-- `github-actions`: pin 40-character commit SHAs with version comments, `minimumReleaseAge: "7 days"`, and `minimumReleaseAgeBehaviour: "timestamp-required"`.
-- `customManagers` (`regex` targeting `config/images.json` only): use `datasource: "docker"`, `pinDigests: true`, `minimumReleaseAge: "7 days"`, and `minimumReleaseAgeBehaviour: "timestamp-optional"` (because `lscr.io` and `ghcr.io` frequently omit OCI timestamps).
-- `nix` ([flake.lock](../../flake.lock)): `minimumReleaseAge: "7 days"` and `minimumReleaseAgeBehaviour: "timestamp-optional"`.
-- `mise` ([.mise/config.toml](../../.mise/config.toml)): `minimumReleaseAge: "7 days"`.
+### Cooldown and merge policy
 
-GitHub Dependency Graph does not emit `0 days` security alerts for `flake.lock` or `config/images.json`.
-Handle urgent CVEs surfaced by weekly Trivy advisory scans or upstream advisories through a manual PR using `skopeo inspect --raw` to bypass the 7-day cooldown.
+Renovate and Dependabot run weekly.
+
+| Dependency | Cooldown | Merge |
+| :--- | :--- | :--- |
+| GitHub Actions (Dependabot) | 21 days | Manual. |
+| Container images | 21 days for a tag, 14 days for a digest | Manual. CI does not pull or run the images. |
+| Flake inputs and `flake.lock` | None | Manual. |
+| Renovate image | 21 days (see the limit below) | Manual. |
+
+`ghcr.io` and `lscr.io` give no release timestamps.
+For these registries Renovate uses `minimumReleaseAgeBehaviour: "timestamp-optional"`, so the cooldown has no effect.
+This includes the Renovate image.
+`flake.lock` maintenance has no cooldown.
+
+Renovate does not use GitHub Dependabot alerts.
+The owner does not want a second update system, so security fixes follow the normal cooldown.
+Handle urgent CVEs in these files through a manual PR.
+
+### Manual merge
+
+A person merges every dependency pull request. Do not enable auto-merge.
+An automatic update of an action or of CI could change what auto-merge is able to do.
+The `force` block in the global Renovate configuration keeps auto-merge off.
 
 ## Downstream implementation mapping
 
@@ -125,5 +153,6 @@ Handle urgent CVEs surfaced by weekly Trivy advisory scans or upstream advisorie
 | :--- | :--- | :--- |
 | `homelab-67x.2` | Human approval of ADR 0013 and Renovate hosting choice | `bd show homelab-67x.2` |
 | `homelab-67x.3` | `config/images.json`, `modules/oci-policy.nix`, module updates, `TAG-PIN`, VM tests | `bash scripts/ci/test-policy-invariants.sh`, `bash scripts/ci/check-policy-invariants.sh`, `nix flake check` |
-| `homelab-67x.4` | Workflow SHA pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
-| `homelab-67x.5` | `renovate.json` and non-blocking Trivy advisory workflow | Validated `renovate.json` config and green scheduled/PR Trivy run |
+| `homelab-67x.4` | Workflow action pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
+| `homelab-y7l` | Renovate configuration and workflow | `renovate-config-validator --strict` on both configuration files |
+| `homelab-67x.5` | Non-blocking Trivy advisory workflow | Green scheduled/PR Trivy run |

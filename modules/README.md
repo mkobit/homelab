@@ -1,0 +1,63 @@
+# NixOS modules
+
+## Overview
+
+Each file is one NixOS module. [The NAS host](../hosts/nas/README.md) imports most of them. [flake.nix](../flake.nix) adds the firewall module.
+
+## Interface
+
+| Module | Options or effect | Citation |
+| --- | --- | --- |
+| Backups | `homelab.backups.*`, on by default | [modules/backups.nix:options.homelab.backups] |
+| Bazarr | `homelab.bazarr.*`, loopback port 6767 | [modules/bazarr.nix:options.homelab.bazarr] |
+| Firewall | `homelab.firewall.*`, `nftables` table `homelab-fw` | [modules/firewall.nix:options.homelab.firewall] [modules/firewall.nix:homelab-fw] |
+| Jellyfin | `homelab.jellyfin.*`, loopback port 8096 | [modules/jellyfin.nix:options.homelab.jellyfin] |
+| OCI policy | Assertions on all OCI containers, no options | [modules/oci-policy.nix:ociImage.isPinned] |
+| Secrets | `homelab.secrets.*` for `sops-nix`, on by default | [modules/secrets.nix:options.homelab.secrets] |
+| ZFS storage | `sanoid` snapshots and conditional `disko` layout | [modules/storage-zfs.nix:services.sanoid] [modules/storage-zfs.nix:disko.devices] |
+| Tailscale | Host daemon and key-expiry timer | [modules/tailscale.nix:services.tailscale] |
+| Tailscale sidecars | `homelab.tailscaleSidecars.<name>` | [modules/tailscale-sidecar.nix:options.homelab.tailscaleSidecars] |
+| Torrent stack | `homelab.torrentStack.*` containers | [modules/torrent-stack.nix:options.homelab.torrentStack] |
+| VPN namespace | `homelab.vpnNetns.*` WireGuard namespace | [modules/vpn-netns.nix:options.homelab.vpnNetns] |
+
+The flake exports only some of these as `nixosModules`. It does not export the secrets, ZFS storage, or VPN namespace modules. [flake.nix:nixosModules]
+
+## Invariants
+
+- Bazarr and Jellyfin reject a listen address other than `127.0.0.1`. [modules/bazarr.nix:listenAddress] [modules/jellyfin.nix:listenAddress]
+- Sidecar upstreams must be `127.0.0.1`, have at least one `tag:` value, and use unique host names. [modules/tailscale-sidecar.nix:upstreamHost] [modules/tailscale-sidecar.nix:enabledHostnames]
+- `tailscale0` must not be a trusted interface. [modules/tailscale.nix:trustedInterfaces]
+- The input and forward chains in `homelab-fw` use policy `drop`. [modules/firewall.nix:policy drop]
+- The Bazarr sidecar tags must be exactly `tag:admin-apps`. [modules/bazarr.nix:tag:admin-apps]
+- Do not enable both `homelab.bazarr` and `homelab.torrentStack.bazarr`. [modules/bazarr.nix:torrentStack.bazarr]
+- Jellyfin state directories must not overlap the media root, and AV1 decode must stay off with VA-API. [modules/jellyfin.nix:pathsOverlap] [modules/jellyfin.nix:enableAv1Decode]
+- Libraries are read-only in Jellyfin. [modules/jellyfin.nix:librarySubdirs]
+- Backup jobs must have no `pruneOpts`, must not list replaceable media roots, and must set exactly one of `repository` or `repositoryFile`. [modules/backups.nix:pruneOpts] [modules/backups.nix:forbiddenRoots] [modules/backups.nix:repositoryFile]
+- The VPN namespace needs a config file, addresses, and DNS servers other than `127.0.0.53`. [modules/vpn-netns.nix:assertions]
+- qBittorrent and VPN-mode Prowlarr need `homelab.vpnNetns.enable`. [modules/torrent-stack.nix:vpnNeeded]
+- `homelab-fw` allows Tailscale ingress only on TCP 22 and 443 and ICMP. [modules/firewall.nix:tailscaleInputRules]
+- UDP 41641 is open on all interfaces while `lanInterfaces` is empty and `wanInterfaces` is empty. [modules/firewall.nix:lanUdp41641Rule]
+- Forwarded traffic from a VPN bridge is dropped, except UDP to the set VPN endpoints. [modules/firewall.nix:vpnEndpointForwardRules] [modules/firewall.nix:vpnBridgeInterfaces]
+- Two data devices give a `mirror`; three or more give `raidz1`. [modules/storage-zfs.nix:poolMode]
+- Containers must use pinned images. [modules/oci-policy.nix:assertions]
+
+## Side effects
+
+- VPN namespace: creates the namespace, writes its `resolv.conf`, disables IPv6, loads an output killswitch, creates the WireGuard link, and checks for a handshake. [modules/vpn-netns.nix:netnsUpScript] [modules/vpn-netns.nix:vpn-ns-killswitch] [modules/vpn-netns.nix:wgVerifyScript]
+- VPN namespace and torrent stack: systemd sockets expose the qBittorrent and Prowlarr web UIs as Unix sockets. [modules/vpn-netns.nix:qbt-control-proxy] [modules/torrent-stack.nix:prowlarr-control-proxy]
+- Torrent stack: starts containers that write to the download and media directories. Radarr, Sonarr, and Lidarr can mount downloads read-only with `readOnlyDownloads`. [modules/torrent-stack.nix:mkArrContainer] [modules/torrent-stack.nix:readOnlyDownloads]
+- ZFS storage: `sanoid` creates and prunes snapshots. [modules/storage-zfs.nix:autoprune]
+- Torrent stack: when a service uses the VPN and `leakCheck.enable` is on, runs a periodic external IP check. The check calls `ipCheckUrl` from the host and from the namespace. [modules/torrent-stack.nix:vpn-ip-leak-check]
+- Firewall: sets `net.ipv4.ip_forward` and `route_localnet` kernel values. [modules/firewall.nix:boot.kernel.sysctl]
+- Sidecars: each one runs a userspace `tailscaled`, keeps state under `/var/lib`, and can run `tailscale up` and `tailscale serve`. [modules/tailscale-sidecar.nix:mkServeScript]
+- Sidecars: if a node is not authenticated, the serve unit skips `tailscale serve` and exits successfully. [modules/tailscale-sidecar.nix:BackendState]
+- Backups: the prepare command stops the application service, dumps the database, and starts the service again. [modules/backups.nix:backupPrepareCommand]
+- Backups with `zfsDatasets`: ZFS snapshots are made after the database dump step, so the service can write between them. Bind mounts go under `stagingRoot`. The default `paths` do not include `stagingRoot`. [modules/backups.nix:zfsDatasets] [modules/backups.nix:stagingRoot]
+- ZFS storage: when device options are set, `disko` definitions describe the disk partitions and the pool. [modules/storage-zfs.nix:disko.devices]
+- Bazarr and Jellyfin create state directories. Bazarr also writes a `.nobackup` marker. [modules/bazarr.nix:.nobackup] [modules/jellyfin.nix:stateDirectoryRule]
+- The OCI policy empties the short-name registry search list. [modules/oci-policy.nix:registries.search]
+
+## Verification
+
+- Run: `nix flake check`
+- VM tests are in [flake.nix](../flake.nix) as `checks.x86_64-linux.vm-*`.
