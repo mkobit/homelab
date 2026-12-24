@@ -3,7 +3,7 @@
   "repositories": ["mkobit/homelab"],
   "onboarding": false,
   "requireConfig": "required",
-  "binarySource": "install",
+  "binarySource": "global",
   "allowShellExecutorForPostUpgradeCommands": false,
   "allowPlugins": false,
   "allowScripts": false,

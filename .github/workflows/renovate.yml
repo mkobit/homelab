@@ -6,14 +6,12 @@ on:
       - renovate.json
       - .github/renovate-global.json
       - .github/workflows/renovate.yml
+      - .github/renovate.Dockerfile
   schedule:
     - cron: "17 9 * * 1" # Monday morning UTC (ADR 0013)
   workflow_dispatch:
 
 permissions: {}
-
-env:
-  RENOVATE_IMAGE: ghcr.io/renovatebot/renovate:45.47.1-full@sha256:adc4db0afa714b44410c844336a65b73473bde5ebc57f74671298c4d73009640
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,6 +30,9 @@ jobs:
         uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
+
+      - name: Read the pinned Renovate image
+        run: echo "RENOVATE_IMAGE=$(awk '$1 == "FROM" { print $2 }' .github/renovate.Dockerfile)" >> "$GITHUB_ENV"
 
       - name: Validate repository and global configuration
         run: |
@@ -64,6 +65,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Read the pinned Renovate image
+        run: echo "RENOVATE_IMAGE=$(awk '$1 == "FROM" { print $2 }' .github/renovate.Dockerfile)" >> "$GITHUB_ENV"
+
       - name: Pull the pinned Renovate image
         run: docker pull "$RENOVATE_IMAGE"
 
@@ -83,7 +87,6 @@ jobs:
           repositories: homelab
           permission-contents: write
           permission-pull-requests: write
-          permission-workflows: write # Update pinned actions in workflow files.
           permission-checks: read
           permission-statuses: read
 

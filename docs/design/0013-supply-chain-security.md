@@ -104,15 +104,17 @@ Amended 2026-12-24 (`homelab-y7l`).
 The owner decisions of 2026-12-22 replace the hosted Mend app, the 7-day cooldown, and the rule that all merges are manual.
 
 Use Renovate for automated dependency updates because Dependabot does not natively update `config/images.json` OCI digests.
-Renovate replaces Dependabot for all ecosystems in this repository.
+Renovate updates container images and Nix inputs.
+Dependabot updates GitHub Actions and `actions.lock` only ([.github/dependabot.yml](../../.github/dependabot.yml)), so Renovate needs no workflow write access.
+Each dependency has one owner.
 
 ### Trust boundary
 
 Run Renovate from [.github/workflows/renovate.yml](../../.github/workflows/renovate.yml) with the existing dedicated Renovate GitHub App.
 Do not create a new App and do not use a personal access token.
 The job uses a token for `mkobit/homelab` only, from the `renovate` environment, which must permit `main` only.
-The token has write access to contents, pull requests, and workflows.
-The workflow write access lets Renovate update action pins. It also lets a compromised Renovate image change CI, so the image is pinned by digest and its updates are manual.
+The token has write access to contents and pull requests.
+It cannot change workflow files. The image is pinned by digest in [.github/renovate.Dockerfile](../../.github/renovate.Dockerfile) and its updates are manual.
 Do not add `CODEOWNERS`: the repository has one owner, so it adds no review gate.
 Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale keys, or private `age` keys.
 
@@ -121,14 +123,14 @@ Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale
 
 ### Cooldown and merge policy
 
-Renovate runs each Monday.
+Renovate runs each Monday. Dependabot runs each month.
 
 | Dependency | Cooldown | Merge |
 | :--- | :--- | :--- |
-| GitHub Actions | 21 days | Patch, minor, and digest can auto-merge. Major and 0.x minor are manual. |
+| GitHub Actions (Dependabot) | 21 days | Manual. |
 | Container images | 21 days for a tag, 14 days for a digest | Manual. CI does not pull or run the images. |
 | Flake inputs and `flake.lock` | None | Manual. |
-| Renovate image and token action | 21 days (see the limit below) | Manual. |
+| Renovate image | 21 days (see the limit below) | Manual. |
 
 `ghcr.io` and `lscr.io` give no release timestamps.
 For these registries Renovate uses `minimumReleaseAgeBehaviour: "timestamp-optional"`, so the cooldown has no effect.
@@ -145,8 +147,7 @@ The `force` block in the global configuration turns off all auto-merge.
 Remove `automerge` and `platformAutomerge` from that block only when all these conditions are true:
 
 1. The `main` ruleset requires the status checks that run on every pull request. Do not require a path-filtered check.
-2. The `actions-lock` job is a required status check.
-3. A manual Renovate pull request has passed CI.
+2. A manual Renovate pull request has passed CI.
 
 `platformAutomerge` stays `false` in `renovate.json`, so Renovate merges only after it sees passing checks.
 

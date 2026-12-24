@@ -1,7 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "constraints": { "gh": "2.107.0", "ghActionsLock": "v0.5.1" },
-  "enabledManagers": ["github-actions", "dockerfile", "nix", "custom.regex"],
+  "enabledManagers": ["dockerfile", "nix", "custom.regex"],
   "automerge": false,
   "platformAutomerge": false,
   "semanticCommits": "enabled",
@@ -23,47 +22,11 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^config/images\\.json$/"],
-      "matchStrings": [
-        "\"[^\"]+\"\\s*:\\s*\"(?<depName>[^\"@:]+):(?<currentValue>[^\"@:]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
-      ],
+      "matchStrings": ["\"[^\"]+\"\\s*:\\s*\"(?<depName>[^\"@:]+):(?<currentValue>[^\"@:]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""],
       "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/renovate\\.yml$/"],
-      "matchStrings": [
-        "RENOVATE_IMAGE: (?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
-      ],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/static-ci\\.yml$/"],
-      "matchStrings": ["gh-actions-lock --pin (?<currentValue>v[0-9.]+)"],
-      "depNameTemplate": "github/gh-actions-lock",
-      "datasourceTemplate": "github-releases"
     }
   ],
   "packageRules": [
-    {
-      "description": "GitHub Actions: pull request CI runs the workflows, so small updates can auto-merge.",
-      "matchManagers": ["github-actions"],
-      "groupName": "github actions",
-      "semanticCommitType": "ci"
-    },
-    {
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["patch", "minor", "digest"],
-      "automerge": true
-    },
-    {
-      "description": "A 0.x minor update can break the interface.",
-      "matchManagers": ["github-actions"],
-      "matchCurrentVersion": "/^v?0\\./",
-      "matchUpdateTypes": ["minor"],
-      "groupName": "github actions 0.x",
-      "automerge": false
-    },
     {
       "description": "CI does not pull or run these images, so all updates are manual.",
       "matchDatasources": ["docker"],
@@ -92,11 +55,8 @@
       "allowedVersions": "<14"
     },
     {
-      "description": "These get the App token. Pull request CI does not run them with it.",
-      "matchPackageNames": [
-        "actions/create-github-app-token",
-        "ghcr.io/renovatebot/renovate"
-      ],
+      "description": "This image gets the App token. Pull request CI does not run it with it.",
+      "matchPackageNames": ["ghcr.io/renovatebot/renovate"],
       "groupName": "renovate runner",
       "semanticCommitType": "ci",
       "automerge": false

@@ -1,0 +1,16 @@
+# Dependabot updates GitHub Actions only. Renovate (renovate.json) updates the rest.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 21
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      actions-dependencies:
+        patterns:
+          - "*"
