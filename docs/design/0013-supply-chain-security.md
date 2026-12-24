@@ -123,7 +123,7 @@ Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale
 
 ### Cooldown and merge policy
 
-Renovate runs each Monday. Dependabot runs each month.
+Renovate and Dependabot run weekly.
 
 | Dependency | Cooldown | Merge |
 | :--- | :--- | :--- |
@@ -141,15 +141,11 @@ Renovate does not use GitHub Dependabot alerts.
 The owner does not want a second update system, so security fixes follow the normal cooldown.
 Handle urgent CVEs in these files through a manual PR.
 
-### Auto-merge gate
+### Manual merge
 
-The `force` block in the global configuration turns off all auto-merge.
-Remove `automerge` and `platformAutomerge` from that block only when all these conditions are true:
-
-1. The `main` ruleset requires the status checks that run on every pull request. Do not require a path-filtered check.
-2. A manual Renovate pull request has passed CI.
-
-`platformAutomerge` stays `false` in `renovate.json`, so Renovate merges only after it sees passing checks.
+A person merges every dependency pull request. Do not enable auto-merge.
+An automatic update of an action or of CI could change what auto-merge is able to do.
+The `force` block in the global Renovate configuration keeps auto-merge off.
 
 ## Downstream implementation mapping
 
