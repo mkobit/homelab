@@ -234,6 +234,8 @@
           torrentStackModule = ./modules/torrent-stack.nix;
         };
 
+        vm-deploy-rollback = import ./tests/vm-deploy-rollback.nix { inherit pkgs; };
+
         vm-jellyfin = import ./tests/vm-jellyfin.nix {
           inherit pkgs;
           firewallModule = ./modules/firewall.nix;
