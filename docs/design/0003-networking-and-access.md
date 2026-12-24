@@ -8,7 +8,7 @@ Status: **Accepted** (`homelab-xf8.3`)
 
 `BR-01` requires zero open router ports and no public reverse proxy.
 The home network runs an Eero mesh with out-of-the-box settings (flat LAN, no custom VLANs).
-Household users (user + wife) and travel/guest devices need secure, low-friction access to photos (Immich), music, ebooks, and movies/TV (Jellyfin), while torrent traffic stays strictly isolated (`BR-02`).
+Household users and travel/guest devices need secure, low-friction access to photos (Immich), music, ebooks, and movies/TV (Jellyfin), while torrent traffic stays strictly isolated (`BR-02`).
 
 ## Tailscale topology and ACLs
 
