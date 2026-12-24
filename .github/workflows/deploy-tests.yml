@@ -1,0 +1,48 @@
+name: Deploy script tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/deploy*.sh"
+      - "tests/deploy.bats"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/deploy-tests.yml"
+  pull_request:
+    paths:
+      - "scripts/deploy*.sh"
+      - "tests/deploy.bats"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/deploy-tests.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test deploy scripts against a fake host
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
+
+      - name: Run bats tests
+        run: nix develop -c bats tests/deploy.bats

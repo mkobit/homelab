@@ -40,6 +40,7 @@
           age
           shellcheck
           bats
+          jq
           actionlint
           zizmor
           gitleaks
