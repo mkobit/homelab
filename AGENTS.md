@@ -28,6 +28,7 @@ Priorities: **Security (#1)** and **Durability (#1.5)**.
 - Do not configure Intel QuickSync on an AMD APU (use AMD VA-API `/dev/dri/renderD128`; disable AV1 hardware decode on Vega).
 - Do not add high-idle enterprise SAS3 HBAs (exceeds the 20W–30W target).
 - Do not hardcode device paths, disk IDs, or mount points before hardware procurement.
+- Always lock GitHub Actions with `actions.lock`: use `uses: owner/action@vX.Y.Z` with no version comment and no SHA pin, then run `gh actions-lock --no-narrow`.
 
 ### Key documentation
 

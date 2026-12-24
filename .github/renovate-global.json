@@ -1,0 +1,22 @@
+{
+  "platform": "github",
+  "repositories": ["mkobit/homelab"],
+  "onboarding": false,
+  "requireConfig": "required",
+  "binarySource": "global",
+  "allowShellExecutorForPostUpgradeCommands": false,
+  "allowPlugins": false,
+  "allowScripts": false,
+  "allowedUnsafeExecutions": [],
+  "allowedCommands": [],
+  "force": {
+    "automerge": false,
+    "platformAutomerge": false,
+    "statusCheckWhen": {
+      "artifactError": "never",
+      "configValidation": "never",
+      "mergeConfidence": "never",
+      "minimumReleaseAge": "never"
+    }
+  }
+}

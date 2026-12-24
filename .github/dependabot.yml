@@ -1,9 +1,10 @@
+# Dependabot updates GitHub Actions only. Renovate (renovate.json) updates the rest.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
     cooldown:
       default-days: 21
     commit-message:
@@ -13,30 +14,3 @@ updates:
       actions-dependencies:
         patterns:
           - "*"
-  - package-ecosystem: "nix"
-    directory: "/"
-    schedule:
-      interval: "monthly"
-    cooldown:
-      default-days: 21
-    commit-message:
-      prefix: "build"
-      include: "scope"
-    groups:
-      nix-flake-inputs:
-        patterns:
-          - "*"
-  - package-ecosystem: "docker"
-    directory: "/tools/local-nix"
-    schedule:
-      interval: "monthly"
-    cooldown:
-      default-days: 21
-    commit-message:
-      prefix: "build"
-      include: "scope"
-    groups:
-      docker-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
