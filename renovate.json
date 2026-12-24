@@ -1,0 +1,107 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["github-actions", "dockerfile", "nix", "custom.regex"],
+  "automerge": false,
+  "platformAutomerge": false,
+  "dependencyDashboard": { "enabled": true },
+  "semanticCommits": "enabled",
+  "prConcurrentLimit": 4,
+  "minimumReleaseAge": "21 days",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "automerge": false
+  },
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false,
+    "schedule": ["at any time"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^config/images\\.json$/"],
+      "matchStrings": [
+        "\"[^\"]+\"\\s*:\\s*\"(?<depName>[^\"@:]+):(?<currentValue>[^\"@:]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/renovate\\.yml$/"],
+      "matchStrings": [
+        "RENOVATE_IMAGE: (?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "GitHub Actions: pull request CI runs the workflows, so small updates can auto-merge.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions",
+      "semanticCommitType": "ci"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["patch", "minor", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "A 0.x minor update can break the interface.",
+      "matchManagers": ["github-actions"],
+      "matchCurrentVersion": "/^v?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": "github actions 0.x",
+      "automerge": false
+    },
+    {
+      "description": "CI does not pull or run these images, so all updates are manual.",
+      "matchDatasources": ["docker"],
+      "groupName": "container images",
+      "semanticCommitType": "build",
+      "automerge": false
+    },
+    {
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAge": "14 days"
+    },
+    {
+      "description": "ghcr.io and lscr.io give no release timestamps (ADR 0013). The cooldown cannot apply to them.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/**", "lscr.io/**"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "lscr.io keeps old tags from a different version scheme.",
+      "matchPackageNames": ["lscr.io/linuxserver/lidarr"],
+      "allowedVersions": "<8"
+    },
+    {
+      "matchPackageNames": ["lscr.io/linuxserver/qbittorrent"],
+      "allowedVersions": "<14"
+    },
+    {
+      "description": "These get the App token. Pull request CI does not run them with it.",
+      "matchPackageNames": [
+        "actions/create-github-app-token",
+        "ghcr.io/renovatebot/renovate"
+      ],
+      "groupName": "renovate runner",
+      "semanticCommitType": "ci",
+      "automerge": false
+    },
+    {
+      "description": "Flake inputs are manual. Git refs give no release timestamps.",
+      "matchManagers": ["nix"],
+      "groupName": "nix flake inputs",
+      "semanticCommitType": "build",
+      "minimumReleaseAge": null,
+      "automerge": false
+    }
+  ]
+}
