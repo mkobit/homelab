@@ -9,7 +9,7 @@
   "minimumReleaseAge": "21 days",
   "internalChecksFilter": "strict",
   "vulnerabilityAlerts": {
-    "automerge": false
+    "enabled": false
   },
   "nix": {
     "enabled": true

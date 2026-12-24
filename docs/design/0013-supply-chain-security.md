@@ -133,8 +133,8 @@ For these registries Renovate uses `minimumReleaseAgeBehaviour: "timestamp-optio
 This includes the Renovate image.
 `flake.lock` maintenance has no cooldown.
 
-Security updates skip the cooldown. Merge them manually.
-They depend on GitHub Dependabot alerts, which do not include `flake.lock` or `config/images.json`.
+Renovate does not use GitHub Dependabot alerts.
+GitHub makes no alerts for SHA-pinned actions, so security fixes follow the normal cooldown.
 Handle urgent CVEs in these files through a manual PR.
 
 ### Auto-merge gate
