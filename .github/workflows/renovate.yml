@@ -27,7 +27,7 @@ jobs:
       contents: read # Check out the configuration.
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -60,7 +60,7 @@ jobs:
       contents: read # Check out the global configuration and read the main ref.
     steps:
       - name: Check out trusted main
-        uses: actions/checkout@v4.4.0
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
