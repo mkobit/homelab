@@ -35,7 +35,7 @@ Require every OCI image reference to match `<registry>/<repo>:<tag>@sha256:<64-l
 Add `modules/oci-policy.nix` and import it in [hosts/nas/default.nix](../../hosts/nas/default.nix).
 Configure `modules/oci-policy.nix` to:
 - Assert that every configured `config.virtualisation.oci-containers.containers.<name>.image` matches the mandatory digest grammar and rejects `:latest`.
-- Set `virtualisation.containers.registries.search = []` to block Podman short-name registry confusion.
+- Set `virtualisation.containers.registries.settings.unqualified-search-registries = []` and `virtualisation.containers.shortnames.enable = false` to block Podman short-name registry confusion.
 
 Also validate `image` options in each module via a shared `lib.types.strMatching` type or per-module `assertions`.
 This ensures standalone VM tests ([tests/vm-jellyfin.nix](../../tests/vm-jellyfin.nix), [tests/vm-bazarr.nix](../../tests/vm-bazarr.nix), [tests/vm-torrent-vpn.nix](../../tests/vm-torrent-vpn.nix)) enforce digest pinning without importing [hosts/nas/default.nix](../../hosts/nas/default.nix).
@@ -76,7 +76,7 @@ Consolidate CI CLI tools into `devShells.x86_64-linux.default` in [flake.nix](..
 
 ## Nix `flake.lock` and `.mise/mise.lock` integrity
 
-Keep [flake.lock](../../flake.lock) committed and pinned to `nixos-26.05` ([ADR 0001](0001-os-and-iac-stack.md), [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md)).
+Keep [flake.lock](../../flake.lock) committed and pinned to `nixos-26.11` ([ADR 0001](0001-os-and-iac-stack.md), [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md)).
 Pass `--option flake-registry ""` to `nix` commands in CI so unpinned `nixpkgs#` registry lookups fail immediately.
 Forbid `--impure` in `.github/workflows/*.yml` and `scripts/**/*.sh` via a static check in [static-ci.yml](../../.github/workflows/static-ci.yml).
 Keep `locked = true` in [.mise/config.toml](../../.mise/config.toml) and keep [.mise/mise.lock](../../.mise/mise.lock) committed; verify both in [static-ci.yml](../../.github/workflows/static-ci.yml) whenever `.mise/config.toml` exists.

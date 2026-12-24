@@ -55,7 +55,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Backups with `zfsDatasets`: ZFS snapshots are made after the database dump step, so the service can write between them. Bind mounts go under `stagingRoot`. The default `paths` do not include `stagingRoot`. [modules/backups.nix:zfsDatasets] [modules/backups.nix:stagingRoot]
 - ZFS storage: when device options are set, `disko` definitions describe the disk partitions and the pool. [modules/storage-zfs.nix:disko.devices]
 - Bazarr and Jellyfin create state directories. Bazarr also writes a `.nobackup` marker. [modules/bazarr.nix:.nobackup] [modules/jellyfin.nix:stateDirectoryRule]
-- The OCI policy empties the short-name registry search list. [modules/oci-policy.nix:registries.search]
+- The OCI policy empties the short-name registry search list and turns off short-name aliases. [modules/oci-policy.nix:unqualified-search-registries] [modules/oci-policy.nix:shortnames]
 
 ## Verification
 

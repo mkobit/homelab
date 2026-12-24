@@ -12,6 +12,8 @@ in
       message = "virtualisation.oci-containers.containers.${name}.image must match <registry>/<repo>:<tag>@sha256:<64-hex> and must not use :latest (ADR 0013), got \"${c.image}\".";
     }) containers;
 
-    virtualisation.containers.registries.search = [ ];
+    virtualisation.containers.registries.settings.unqualified-search-registries = [ ];
+    # Short-name aliases resolve names without the search list, so turn them off too.
+    virtualisation.containers.shortnames.enable = false;
   };
 }
