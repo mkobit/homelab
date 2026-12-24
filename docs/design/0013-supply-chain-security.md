@@ -98,26 +98,55 @@ Prefer NixOS native packages from `nixpkgs` over OCI containers when an upstream
 
 ## Automated update cadence and release cooldown
 
-Use Renovate (`renovate.json`) for automated dependency updates because Dependabot does not natively update `flake.lock` or `config/images.json` OCI digests.
+Amended 2026-12-24 (`homelab-y7l`).
+The owner decisions of 2026-12-22 replace the hosted Mend app, the 7-day cooldown, and the rule that all merges are manual.
 
-### Trust boundary and decision (`homelab-67x.2`)
+Use Renovate for automated dependency updates because Dependabot does not natively update `config/images.json` OCI digests.
+Renovate replaces Dependabot for all ecosystems in this repository.
 
-Use the hosted Mend Renovate GitHub App scoped strictly to `mkobit/homelab`.
-Do not self-host Renovate.
-Enforce `automerge: false` and required CI checks on `main`; the sole maintainer reviews and merges every Renovate PR.
+### Trust boundary
+
+Run Renovate from [.github/workflows/renovate.yml](../../.github/workflows/renovate.yml) with the existing dedicated Renovate GitHub App.
+Do not create a new App and do not use a personal access token.
+The job uses a token for `mkobit/homelab` only, from the `renovate` environment, which must permit `main` only.
+The token has write access to contents, pull requests, issues, and workflows.
+The workflow write access lets Renovate update action pins. It also lets a compromised Renovate image change CI, so the image is pinned by digest and its updates are manual.
 Do not add `CODEOWNERS`: the repository has one owner, so it adds no review gate.
 Per `BR-03`, Renovate and GitHub Actions must never hold NAS SSH keys, Tailscale keys, or private `age` keys.
 
-### Managers, cooldown, and schedule
+[renovate.json](../../renovate.json) holds the update policy.
+[.github/renovate-global.json](../../.github/renovate-global.json) limits what the runner can do with its token.
 
-Configure Renovate with a weekly schedule (Monday morning UTC), grouped PRs per ecosystem, and `prConcurrentLimit: 4`:
-- `github-actions`: pin 40-character commit SHAs with version comments, `minimumReleaseAge: "7 days"`, and `minimumReleaseAgeBehaviour: "timestamp-required"`.
-- `customManagers` (`regex` targeting `config/images.json` only): use `datasource: "docker"`, `pinDigests: true`, `minimumReleaseAge: "7 days"`, and `minimumReleaseAgeBehaviour: "timestamp-optional"` (because `lscr.io` and `ghcr.io` frequently omit OCI timestamps).
-- `nix` ([flake.lock](../../flake.lock)): `minimumReleaseAge: "7 days"` and `minimumReleaseAgeBehaviour: "timestamp-optional"`.
-- `mise` ([.mise/config.toml](../../.mise/config.toml)): `minimumReleaseAge: "7 days"`.
+### Cooldown and merge policy
 
-GitHub Dependency Graph does not emit `0 days` security alerts for `flake.lock` or `config/images.json`.
-Handle urgent CVEs surfaced by weekly Trivy advisory scans or upstream advisories through a manual PR using `skopeo inspect --raw` to bypass the 7-day cooldown.
+Renovate runs each Monday.
+
+| Dependency | Cooldown | Merge |
+| :--- | :--- | :--- |
+| GitHub Actions | 21 days | Patch, minor, and digest can auto-merge. Major and 0.x minor are manual. |
+| Container images | 21 days for a tag, 14 days for a digest | Manual. CI does not pull or run the images. |
+| Flake inputs and `flake.lock` | None | Manual. |
+| Renovate image and token action | 21 days (see the limit below) | Manual. |
+
+`ghcr.io` and `lscr.io` give no release timestamps.
+For these registries Renovate uses `minimumReleaseAgeBehaviour: "timestamp-optional"`, so the cooldown has no effect.
+This includes the Renovate image.
+`flake.lock` maintenance has no cooldown.
+
+Security updates skip the cooldown. Merge them manually.
+They depend on GitHub Dependabot alerts, which do not include `flake.lock` or `config/images.json`.
+Handle urgent CVEs in these files through a manual PR.
+
+### Auto-merge gate
+
+The `force` block in the global configuration turns off all auto-merge.
+Remove `automerge` and `platformAutomerge` from that block only when all these conditions are true:
+
+1. The `main` ruleset requires the status checks that run on every pull request. Do not require a path-filtered check.
+2. The repository has a decision on actions lockfile verification. It has no `actions.lock` file now, only commit SHA pins.
+3. A manual Renovate pull request has passed CI.
+
+`platformAutomerge` stays `false` in `renovate.json`, so Renovate merges only after it sees passing checks.
 
 ## Downstream implementation mapping
 
@@ -126,4 +155,5 @@ Handle urgent CVEs surfaced by weekly Trivy advisory scans or upstream advisorie
 | `homelab-67x.2` | Human approval of ADR 0013 and Renovate hosting choice | `bd show homelab-67x.2` |
 | `homelab-67x.3` | `config/images.json`, `modules/oci-policy.nix`, module updates, `TAG-PIN`, VM tests | `bash scripts/ci/test-policy-invariants.sh`, `bash scripts/ci/check-policy-invariants.sh`, `nix flake check` |
 | `homelab-67x.4` | Workflow SHA pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
-| `homelab-67x.5` | `renovate.json` and non-blocking Trivy advisory workflow | Validated `renovate.json` config and green scheduled/PR Trivy run |
+| `homelab-y7l` | Renovate configuration and workflow | `renovate-config-validator --strict` on both configuration files |
+| `homelab-67x.5` | Non-blocking Trivy advisory workflow | Green scheduled/PR Trivy run |
