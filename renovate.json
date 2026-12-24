@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["helpers:pinGitHubActionDigests"],
+  "constraints": { "gh": "2.107.0", "ghActionsLock": "v0.5.1" },
   "enabledManagers": ["github-actions", "dockerfile", "nix", "custom.regex"],
   "automerge": false,
   "platformAutomerge": false,
@@ -35,6 +35,13 @@
         "RENOVATE_IMAGE: (?<depName>ghcr\\.io/renovatebot/renovate):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/static-ci\\.yml$/"],
+      "matchStrings": ["gh-actions-lock --pin (?<currentValue>v[0-9.]+)"],
+      "depNameTemplate": "github/gh-actions-lock",
+      "datasourceTemplate": "github-releases"
     }
   ],
   "packageRules": [

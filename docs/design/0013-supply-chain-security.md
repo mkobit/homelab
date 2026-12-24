@@ -57,7 +57,9 @@ If a rebuild fails due to a pruned upstream digest, re-pin the tag digest in `co
 
 ## GitHub Actions and CI tool pinning
 
-Pin every `uses:` reference in `.github/workflows/*.yml` to a full 40-character commit SHA with an inline version comment (for example `# v4.2.2`).
+Refer to each action by its version tag in `uses:`, with no version comment.
+[`actions.lock`](../../.github/workflows/actions.lock) pins each tag to a commit SHA. Update it with `gh actions-lock`.
+The `actions-lock` job in `static-ci.yml` runs `gh actions-lock --verify`.
 
 Extend [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md) workflow hardening across [static-ci.yml](../../.github/workflows/static-ci.yml), [policy-invariants.yml](../../.github/workflows/policy-invariants.yml), [nix-check.yml](../../.github/workflows/nix-check.yml), [sops-check.yml](../../.github/workflows/sops-check.yml), and [backup-tests.yml](../../.github/workflows/backup-tests.yml):
 - Set top-level `permissions: {}` and explicit minimal job-level `permissions: { contents: read }`.
@@ -134,7 +136,7 @@ This includes the Renovate image.
 `flake.lock` maintenance has no cooldown.
 
 Renovate does not use GitHub Dependabot alerts.
-GitHub makes no alerts for SHA-pinned actions, so security fixes follow the normal cooldown.
+The owner does not want a second update system, so security fixes follow the normal cooldown.
 Handle urgent CVEs in these files through a manual PR.
 
 ### Auto-merge gate
@@ -143,7 +145,7 @@ The `force` block in the global configuration turns off all auto-merge.
 Remove `automerge` and `platformAutomerge` from that block only when all these conditions are true:
 
 1. The `main` ruleset requires the status checks that run on every pull request. Do not require a path-filtered check.
-2. The repository has a decision on actions lockfile verification. It has no `actions.lock` file now, only commit SHA pins.
+2. The `actions-lock` job is a required status check.
 3. A manual Renovate pull request has passed CI.
 
 `platformAutomerge` stays `false` in `renovate.json`, so Renovate merges only after it sees passing checks.
@@ -154,6 +156,6 @@ Remove `automerge` and `platformAutomerge` from that block only when all these c
 | :--- | :--- | :--- |
 | `homelab-67x.2` | Human approval of ADR 0013 and Renovate hosting choice | `bd show homelab-67x.2` |
 | `homelab-67x.3` | `config/images.json`, `modules/oci-policy.nix`, module updates, `TAG-PIN`, VM tests | `bash scripts/ci/test-policy-invariants.sh`, `bash scripts/ci/check-policy-invariants.sh`, `nix flake check` |
-| `homelab-67x.4` | Workflow SHA pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
+| `homelab-67x.4` | Workflow action pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
 | `homelab-y7l` | Renovate configuration and workflow | `renovate-config-validator --strict` on both configuration files |
 | `homelab-67x.5` | Non-blocking Trivy advisory workflow | Green scheduled/PR Trivy run |
