@@ -12,6 +12,13 @@ This project uses `bd` (Beads) for issue tracking. Run `bd prime` for workflow c
 This project builds a private, low-power local cloud that runs household apps and keeps media and other data under the owner's control.
 Priorities: **Security (#1)** and **Durability (#1.5)**.
 
+### Household
+
+- The household includes young kids. TV playback must be simple to use.
+- This repository and its Beads data are public. Do not record personal or family details.
+- Prefer Chromecast (casting and YouTube). Another TV device is acceptable.
+- Jellyfin may be open on the home network. It must also work away from home, through Tailscale. `BR-01` still applies.
+
 ### Hard business rules (`BR-01`–`BR-07`)
 
 - `BR-01` (Zero public ingress): No open router ports and no public reverse proxy; all remote access runs inside Tailscale. Never bind container ports to `0.0.0.0`.
