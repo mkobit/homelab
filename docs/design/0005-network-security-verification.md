@@ -262,6 +262,7 @@ Apply these rules in the NixOS host configuration using a parameterized `lanIf` 
 - **Set `services.tailscale.useRoutingFeatures = "server"`** (or `"both"` if using another exit node) so `networking.firewall.checkReversePath` switches to `"loose"` instead of dropping asymmetric tunnel traffic.
 - **Mirror allowed forward flows in `networking.firewall.extraForwardRules`**: With `filterForward = true`, `nixos-fw` (`priority 0`) drops forward traffic by default unless `mediaBridgeInterfaces -> lanInterfaces` (and `tailscale0 -> lanInterfaces` when exit node is enabled) are mirrored there before reaching `homelab-fw` (`priority 10`).
 - **Open only UDP `41641` on the LAN interface** (`lanIf`) so household devices build direct local WireGuard tunnels on Eero without DERP WAN hairpinning.
+  The only other LAN port is the optional [Jellyfin LAN exception](#jellyfin-lan-exception-br-01).
 - **Keep `net.ipv4.conf.all.route_localnet = 0`** and drop non-`lo` packets targeting `127.0.0.0/8` or `::1` in `nftables`.
 
 ```nix
@@ -365,6 +366,48 @@ in
 }
 ```
 
+### Jellyfin LAN exception (`BR-01`)
+
+Status of this section: **Proposed** (`homelab-rw8.17.4`). The owner approved home network access for Jellyfin. The Security/Design gate must approve this design. [ADR 0003](0003-networking-and-access.md#jellyfin-on-the-home-network) gives the TV, casting, and account decisions.
+
+The Jellyfin container keeps its `127.0.0.1` port. When `homelab.jellyfin.lanAccess.enable` is `true`, a host systemd socket listens on one LAN address and forwards to that loopback port with `systemd-socket-proxyd`.
+
+```text
+TV -> <LAN address>:8096 -> INPUT rules -> jellyfin-lan.socket -> 127.0.0.1:8096 -> container
+Tailnet client -> Tailscale Serve sidecar (HTTPS 443) -> 127.0.0.1:8096 -> container
+```
+
+A second Podman port on the LAN address was the alternative:
+
+| Property | Host socket (proposed) | Podman port on the LAN address |
+| :--- | :--- | :--- |
+| Netfilter path | `input`, because no DNAT rule matches the LAN address | `PREROUTING` DNAT, then `forward` |
+| `ct status dnat drop` rule | No change | Needs an exception before the rule |
+| Container port policy check | No change | Needs a weaker rule |
+| Client address in Jellyfin | The proxy hides it, so all LAN clients look like the Podman gateway | Kept |
+
+Controls:
+
+1. Each listener and rule uses the set address. Evaluation fails if LAN access is on and the address or interface is missing. It also fails for a wildcard, loopback, public, or Tailscale address, an interface that is not in `lanInterfaces`, and an empty or public source range.
+2. `nixos-fw` and `homelab-fw` both use policy `drop` on `input`. Both accept only this match: LAN interface, source range, LAN address, and the Jellyfin TCP port.
+3. The socket uses `BindToDevice`, so the kernel also rejects connections from other interfaces.
+4. The `forward` chains have no new rule. IPv6 and UDP discovery stay closed.
+
+One related `input` rule changes for all services. The rule that drops loopback destinations on interfaces other than `lo` also dropped container replies, because conntrack restores `127.0.0.1` before the `input` hook. As a result, no host process, which includes Tailscale Serve, could use a Podman port on `127.0.0.1`. `homelab-fw` now accepts `ct state established ct direction reply ct status dnat` before that rule. New connections from a different interface to `127.0.0.0/8` are still dropped.
+
+Residual risks:
+
+- A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. Accounts and parental limits are the only controls after the firewall.
+- Jellyfin logs do not show the address of a LAN client. If the Podman gateway is a known proxy, a LAN client can also send a false `X-Forwarded-For` value. Do not use an address in the Jellyfin log as evidence, and do not use Jellyfin address rules to protect the administrator account.
+
+Points for the reviewer:
+
+- Accept the reply rule before the loopback drop rule in `homelab-fw`.
+- Accept the host socket and the loss of LAN client addresses, or select the Podman port with a `forward` exception.
+- Accept plain HTTP on the LAN for a restricted account.
+- Accept a sign-in page that is available to all devices in the source range, or limit the range to the TV address (`/32`).
+- Keep UDP 7359 discovery closed, or open it for easier setup.
+
 ## Torrent VPN isolation and killswitch (`BR-02`)
 
 ### `gluetun` container vs kernel WireGuard `netns`
@@ -445,7 +488,8 @@ Run these checks in CI VM tests and after live host bring-up before enabling any
 - [ ] Stopping `wg-netns.service` immediately transitions `podman-qbittorrent.service` to `inactive` and drops packets inside `netns@vpn` with zero egress on `lanIf`.
 - [ ] `curl -s https://am.i.mullvad.net/json` (or equivalent IP check) inside `netns@vpn` reports the VPN exit IP and differs from the host ISP IP.
 - [ ] Host `nft list table inet homelab-fw` shows `policy drop` on `chain forward` and `iifname != { "lo", "tailscale0" } ct status dnat drop`.
-- [ ] LAN scan from another household device to `<nas-lan-ip>:8080`, `:22`, `:443`, `:8096` times out or is dropped; only UDP `41641` responds to Tailscale traffic.
+- [ ] LAN scan from another household device to `<nas-lan-ip>:8080`, `:22`, `:443` times out or is dropped; UDP `41641` responds to Tailscale traffic.
+- [ ] The same LAN scan reaches `:8096` only when `homelab.jellyfin.lanAccess` is on and the device is in its source range.
 - [ ] `qbittorrent.conf` sets `WebUI\LocalHostAuth=true` and `WebUI\AuthSubnetWhitelistEnabled=false`.
 - [ ] From an allowed client on each configured qBittorrent proxy path, verify the running application returns HTTP 403 for a protected read-only API request without a session and succeeds for the same request with a valid session. Check the Unix-socket proxy and, when enabled, both TCP listeners in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). [qBittorrent 5.1.0 API authorization](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L323-L327).
 
@@ -461,6 +505,8 @@ The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated 
 3. **Loopback and `*arr` control-plane isolation (`BR-02`)**: Asserts `lan_client` cannot route to `127.0.0.1` or `10.89.98.0/29`, while `nas` reaches qBittorrent inside `netns@vpn` via the Unix-socket proxy.
 4. **IPv6, DNS, and RFC1918 leak protection (`BR-02`)**: Generates ephemeral test WireGuard keys via `wg genkey`, verifies traffic from `netns@vpn` reaches `vpn_peer` through `wg0`, and confirms IPv6, host DNS (`127.0.0.53`), and LAN subnets are unreachable inside `netns@vpn`.
 5. **Killswitch on VPN teardown (`BR-02`)**: Stops `wg-netns.service`, confirms the dependent `qbittorrent-sim.service` stops automatically via `BindsTo=`, and verifies zero egress packets cross `eth2` (WAN) via `nft` counters.
+
+[tests/vm-jellyfin.nix](../../tests/vm-jellyfin.nix) checks the Jellyfin LAN exception. A LAN client reaches Jellyfin. A different LAN port, a source address out of the range, and a non-LAN interface are rejected. The test also checks that invalid settings fail evaluation.
 
 ## Resolved decisions
 
