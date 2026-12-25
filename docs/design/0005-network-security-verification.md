@@ -368,7 +368,7 @@ in
 
 ### Jellyfin LAN exception (`BR-01`)
 
-Status of this section: **Proposed** (`homelab-rw8.17.4`). The owner approved home network access for Jellyfin. The Security/Design gate must approve this design. [ADR 0003](0003-networking-and-access.md#jellyfin-on-the-home-network) gives the TV, casting, and account decisions.
+Status of this section: **Accepted** (owner, 2026-12-25, `homelab-rw8.17.4`). Tests on a real device are still necessary. The first choice for the TV is the Tailscale app, which needs no LAN port. This exception is the backup, and it is off by default. [ADR 0003](0003-networking-and-access.md#jellyfin-on-the-home-network) gives the TV, casting, and account decisions.
 
 The Jellyfin container keeps its `127.0.0.1` port. When `homelab.jellyfin.lanAccess.enable` is `true`, a host systemd socket listens on one LAN address and forwards to that loopback port with `systemd-socket-proxyd`.
 
@@ -379,7 +379,7 @@ Tailnet client -> Tailscale Serve sidecar (HTTPS 443) -> 127.0.0.1:8096 -> conta
 
 A second Podman port on the LAN address was the alternative:
 
-| Property | Host socket (proposed) | Podman port on the LAN address |
+| Property | Host socket (selected) | Podman port on the LAN address |
 | :--- | :--- | :--- |
 | Netfilter path | `input`, because no DNAT rule matches the LAN address | `PREROUTING` DNAT, then `forward` |
 | `ct status dnat drop` rule | No change | Needs an exception before the rule |
@@ -396,20 +396,12 @@ The socket does not use `BindToDevice`, because systemd then waits for the inter
 
 One related `input` rule changes for all services. The rule that drops loopback destinations on interfaces other than `lo` also dropped container replies, because conntrack restores `127.0.0.1` before the `input` hook. As a result, no host process, which includes Tailscale Serve, could use a Podman port on `127.0.0.1`. `homelab-fw` now accepts `ct state established ct direction reply ct status dnat` before that rule. New connections from a different interface to `127.0.0.0/8` are still dropped.
 
-Residual risks:
+Residual risks when LAN access is on:
 
 - A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. The path also accepts administrator credentials. Administration through Tailscale is a convention, so the administrator password is the only barrier. The failed sign-in limit does not work on the pinned Jellyfin version.
 - On an instance that is not set up, the first-run wizard accepts requests without authentication. Keep LAN access and the Tailscale sidecar off during setup, a configuration restore, and a reset. ADR 0003 gives the sequence.
 - A LAN device can take the TV address, so a `/32` source range decreases exposure but does not authenticate the TV.
 - Jellyfin logs do not show the address of a LAN client. If the Podman gateway is a known proxy, a LAN client can also send a false `X-Forwarded-For` value. Do not use an address in the Jellyfin log as evidence, and do not use Jellyfin address rules to protect the administrator account.
-
-The Security/Design review gave these recommendations. The owner has not approved them, so the status stays **Proposed**.
-
-- Accept the reply rule before the loopback drop rule in `homelab-fw`.
-- Accept the host socket and the loss of LAN client addresses. Do not use the Podman port with a `forward` exception.
-- Accept plain HTTP on the LAN only for the restricted TV account.
-- Start with only the TV address (`/32`) as the source range. Make it wider only for phone casting.
-- Keep UDP 7359 discovery closed.
 
 ## Torrent VPN isolation and killswitch (`BR-02`)
 
