@@ -69,7 +69,8 @@ A VM test on 2026-12-25 used the locked Podman and netavark, test listeners, and
 | :--- | :--- | :--- |
 | Two containers on one bridge (own bridge or `podman0`) | Open | Open |
 | Default bridge to default bridge | Closed | Closed |
-| Default bridge to `isolate=false`, and the reverse | Closed | Closed |
+| Default bridge to `isolate=false` | Closed | Closed |
+| `isolate=false` to default bridge | Closed | No TCP connection. The rules drop only the replies. |
 | `isolate=false` to `isolate=false` | Closed | Open |
 | `isolate=true` to `isolate=false` | Closed | Open |
 | Container in two networks to a container in the second network | Open | Open |
@@ -78,9 +79,9 @@ A VM test on 2026-12-25 used the locked Podman and netavark, test listeners, and
 | Host socket, unlisted port | Closed | **Open** |
 | Host socket on the gateway of a different app | Closed | **Open** |
 
-Thus netavark separates the bridges, but only the repository firewall protects the host sockets and the ports on host addresses. If the firewall does not load, each app can open all sockets.
+Thus netavark separates the bridges, but only the repository firewall protects the host sockets and the ports on host addresses. If the firewall does not load, each app can open all sockets. At the start of the test VM, the sockets listened approximately 0.7 seconds before the firewall was ready. The present qBittorrent sockets also do not wait for the firewall.
 
-The test did not prove the DNS points: the firewall gave the test bridges no DNS access, so all lookups timed out. The `--internal` point comes from the source code only.
+The test did not prove the DNS points: the firewall gave the test bridges no DNS access, so all lookups timed out. The `--internal` point comes from the source code only. The test bridge had host sockets but no internet access, so the two together are not tested.
 
 ## Options
 
@@ -89,6 +90,7 @@ The test did not prove the DNS points: the firewall gave the test bridges no DNS
 | One shared bridge | All ports are open between all apps. The firewall cannot see the traffic. | Rejected |
 | One bridge for each pair | Five more bridges for the paths above. Both directions and all ports are open in each pair. | Rejected |
 | One bridge for each app, with `forward` rules | Limits ports and direction, but needs fixed container addresses, `isolate=false`, and names set by hand | Rejected |
+| One bridge for each app, with each destination port published on the gateway of the source app | Needs no proxy. But the source bridge must exist before the destination starts, and the path depends on new netavark behavior. | Rejected |
 | One bridge for each app, with host sockets | Limits source, port, and direction. Keeps the strict default. Uses the ADR 0014 pattern. Adds a small proxy for each destination. | **Recommended** |
 | `isolate` options only | `strict` closes all paths and cannot open one port | Keep the default as a second layer |
 | `--internal` only | No internet access and no published ports | Use only for the Immich database side |
@@ -103,14 +105,14 @@ Bazarr --> its own gateway:7878 --> systemd proxy --> 127.0.0.1:7878 --> Radarr
 ```
 
 - **One list:** the path table becomes one Nix list of source, destination, and port. The networks, sockets, and firewall rules all come from it. A path exists only when both apps are enabled, so the enable toggles continue to work.
-- **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules. The sockets must not start without the firewall, because only the firewall protects them (see the test result).
-- **Names:** a fixed host entry in each source container points, for example, `prowlarr` to its gateway. The addresses in the app settings stay the same.
-- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change.
+- **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules. Each socket, also those for qBittorrent, has `BindsTo=` and `After=nftables.service`, because only the firewall protects it. The present `controlBridges` option also stops all internet access from its bridge, so the input ports need a separate option.
+- **Names:** a fixed host entry in each source container points, for example, `prowlarr` to its gateway. Settings that use a container name stay the same.
+- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change. The managers must change the qBittorrent address from `10.89.98.1` to a fixed host name. Prowlarr in VPN mode is an exception: it shares the namespace with qBittorrent, so these two apps are not separate. Do not add other gateways to the shared VPN listen addresses, because each address opens every VPN port.
 - **Bazarr:** it gets its own bridge, with paths to Radarr and Sonarr and TCP 443. It does not join a manager network.
-- **Immich:** Postgres, Valkey, and ML use one internal network with the server. The server also has its own normal bridge for its web UI. No other app joins these networks.
+- **Immich:** Postgres and Valkey use one internal network with the server, and need fixed host entries if that network has no DNS. ML also joins it, and needs its own bridge with TCP 443 if it downloads models. The server also has its own normal bridge for its web UI. No other app joins these networks.
 - **Default bridge:** no app uses `podman0`. An evaluation check rejects a container without an explicit network.
 
-The proxy hides the source address, so each destination sees only its own gateway. App passwords and API keys stay necessary. If one app is compromised, it can still attack the listed ports, and it can use the API keys that it holds.
+The proxy hides the source address, so each destination sees only its own gateway. That address is private, so an app that trusts local addresses would not ask for a password. Thus each destination must always require sign-in (`AUTH__REQUIRED=Enabled` for Prowlarr and the managers). If one app is compromised, it can still attack the listed ports, and it can use the API keys that it holds.
 
 ## How to verify
 
@@ -132,7 +134,7 @@ Each step is one issue, and each needs an independent security review.
 1. Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
 2. Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
 3. Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
-4. Use the same list when Immich is built (`homelab-4te.2`).
+4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.
 
 Do steps 1 to 3 before more apps are enabled.
 
