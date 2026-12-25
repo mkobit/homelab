@@ -1,6 +1,6 @@
 # ADR 0008: Observability, metrics, rotating logs, and admin dashboard
 
-Status: **Proposed** (pending `homelab-noj.2` human approval)
+Status: **Accepted** (`homelab-noj.2`). Build it after the NAS runs.
 
 ## Context
 

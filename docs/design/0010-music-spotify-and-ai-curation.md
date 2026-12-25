@@ -1,6 +1,6 @@
 # ADR 0010: Music server, Spotify wishlist importer, and AI curation
 
-Status: **Proposed** (pending `homelab-m80.1` human approval)
+Status: **Accepted** (`homelab-m80.1`). Build the music server first. The Spotify importer and AI curation wait until playback works on a phone.
 
 ## Context
 

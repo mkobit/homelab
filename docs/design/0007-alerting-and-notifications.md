@@ -1,6 +1,6 @@
 # ADR 0007: Failure alerting and notifications
 
-Status: **Proposed** (pending `homelab-fk3.6` human approval)
+Status: **Accepted** (`homelab-fk3.6`).
 
 ## Context
 
