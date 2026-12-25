@@ -37,7 +37,6 @@ let
         torrentStack = {
           enable = true;
           leakCheck.enable = false;
-          prowlarr.enable = false;
         }
         // lib.optionalAttrs readOnlyDownloads {
           radarr.readOnlyDownloads = true;
@@ -53,6 +52,7 @@ let
             "sonarr"
             "lidarr"
             "qbittorrent"
+            "prowlarr"
           ]
           (_: {
             autoStart = false;
@@ -92,8 +92,14 @@ pkgs.testers.runNixOSTest {
 
   testScript =
     { nodes, ... }:
+    let
+      inherit (nodes.nas.virtualisation.oci-containers.containers) prowlarr qbittorrent;
+    in
+    # Default placement: Prowlarr is outside the VPN on loopback, and qBittorrent stays inside.
+    assert prowlarr.ports == [ "127.0.0.1:9696:9696" ] && prowlarr.extraOptions == [ ];
+    assert builtins.elem "--network=ns:/run/netns/vpn" qbittorrent.extraOptions;
     assert
-      nodes.nas.virtualisation.oci-containers.containers.qbittorrent.volumes == [
+      qbittorrent.volumes == [
         "/var/lib/torrent-stack/qbittorrent:/config"
         "/var/lib/media/downloads:/data/downloads"
         "/etc/netns/vpn/resolv.conf:/etc/resolv.conf:ro"

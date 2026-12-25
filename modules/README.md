@@ -37,6 +37,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Backup jobs must have no `pruneOpts`, must not list replaceable media roots, must include the staged path of each dataset in `zfsDatasets`, must list each parent dataset before its children with no duplicate staged path, and must set exactly one of `repository` or `repositoryFile`. [modules/backups.nix:pruneOpts] [modules/backups.nix:forbiddenRoots] [modules/backups.nix:stagedDatasets] [modules/backups.nix:stagedPathsAreVisible] [modules/backups.nix:repositoryFile]
 - The VPN namespace needs a config file, addresses, and DNS servers other than `127.0.0.53`. [modules/vpn-netns.nix:assertions]
 - qBittorrent and VPN-mode Prowlarr need `homelab.vpnNetns.enable`. [modules/torrent-stack.nix:vpnNeeded]
+- Prowlarr runs outside the VPN by default and publishes on loopback port 9696. Set `prowlarr.useVpnNamespace` to run it in the VPN namespace. [modules/torrent-stack.nix:useVpnNamespace]
 - `homelab-fw` allows Tailscale ingress only on TCP 22 and 443 and ICMP. [modules/firewall.nix:tailscaleInputRules]
 - UDP 41641 is open on all interfaces while `lanInterfaces` is empty and `wanInterfaces` is empty. [modules/firewall.nix:lanUdp41641Rule]
 - Forwarded traffic from a VPN bridge is dropped, except UDP to the set VPN endpoints. [modules/firewall.nix:vpnEndpointForwardRules] [modules/firewall.nix:vpnBridgeInterfaces]
@@ -46,7 +47,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 ## Side effects
 
 - VPN namespace: creates the namespace, writes its `resolv.conf`, disables IPv6, loads an output killswitch, creates the WireGuard link, and checks for a handshake. [modules/vpn-netns.nix:netnsUpScript] [modules/vpn-netns.nix:vpn-ns-killswitch] [modules/vpn-netns.nix:wgVerifyScript]
-- VPN namespace and torrent stack: systemd sockets expose the qBittorrent and Prowlarr web UIs as Unix sockets. [modules/vpn-netns.nix:qbt-control-proxy] [modules/torrent-stack.nix:prowlarr-control-proxy]
+- VPN namespace and torrent stack: systemd sockets expose the web UIs of qBittorrent and VPN-mode Prowlarr as Unix sockets. [modules/vpn-netns.nix:qbt-control-proxy] [modules/torrent-stack.nix:prowlarr-control-proxy]
 - Torrent stack: starts containers that write to the download and media directories. Radarr, Sonarr, and Lidarr can mount downloads read-only with `readOnlyDownloads`. [modules/torrent-stack.nix:mkArrContainer] [modules/torrent-stack.nix:readOnlyDownloads]
 - ZFS storage: `sanoid` creates and prunes snapshots. [modules/storage-zfs.nix:autoprune]
 - Torrent stack: when a service uses the VPN and `leakCheck.enable` is on, runs a periodic external IP check. The check calls `ipCheckUrl` from the host and from the namespace. [modules/torrent-stack.nix:vpn-ip-leak-check]
