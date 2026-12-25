@@ -16,6 +16,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect documentation-only changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs-only: ${{ steps.diff.outputs.docs-only }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only Markdown counts as documentation, so code below docs/ is still checked.
+      # A manual run has no base commit. The diff then fails and all jobs run.
+      - name: Compare with the base commit
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git diff --quiet "$BASE_SHA" HEAD -- ':!*.md'; then
+            echo "docs-only=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The secret scan and the SOPS guard read all files, so they always run.
   gitleaks:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
@@ -63,6 +89,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -92,6 +120,8 @@ jobs:
 
   workflow-lint:
     name: Workflow lint (actionlint and zizmor)
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,6 +147,8 @@ jobs:
 
   supply-chain-guards:
     name: Supply-chain guards (impure and mise lock)
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,6 +180,8 @@ jobs:
 
   tailscale-acl:
     name: Tailscale ACL policy
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -165,6 +199,8 @@ jobs:
 
   actions-lock:
     name: Actions lockfile
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -7,12 +7,14 @@ on:
       - "tests/**"
       - "config/sanoid/**"
       - ".github/workflows/backup-tests.yml"
+      - "!**/*.md"
   pull_request:
     paths:
       - "scripts/backup/**"
       - "tests/**"
       - "config/sanoid/**"
       - ".github/workflows/backup-tests.yml"
+      - "!**/*.md"
 
 permissions: {}
 

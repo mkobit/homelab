@@ -69,6 +69,8 @@ Keep `bd` issues scoped and unambiguous so agents do not guess design choices or
 - Clean unnecessary runner disk space before executing QEMU/KVM VM builds.
 - Split `fast-checks` (`nix flake check --no-build`, `nix eval`, [static-ci.yml](../../.github/workflows/static-ci.yml), [policy-invariants.yml](../../.github/workflows/policy-invariants.yml)) from `vm-tests` (`vm-smoke`, `vm-security`).
 - Set `permissions: contents: read` and pull-request `concurrency` (`cancel-in-progress: true`) across workflows.
+- When a change contains only `*.md` files, run only the secret scan and the SOPS guard. Do not skip other files below `docs/`, because they can contain code.
+- If `main` gets required status checks, do not require a check from a workflow with a path filter. A skipped workflow leaves its check pending and blocks the merge. A job that a condition skips does not.
 
 ## Agent, Beads, and `chezmoi` feedback loop
 
