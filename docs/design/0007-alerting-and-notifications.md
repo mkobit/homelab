@@ -18,7 +18,7 @@ The alerting design must satisfy five constraints:
 
 Use hosted `ntfy.sh` over outbound HTTPS `POST` (`curl`) as the sole push channel in v1.
 Omit optional SMTP (`msmtp`) in v1 to avoid speculative option skeletons and duplicate secrets.
-Healthchecks.io provides independent out-of-band email alerts if `ntfy.sh` or the host becomes unreachable.
+Healthchecks.io sends an email if the host is unreachable or a backup is missing. It does not find a problem with `ntfy.sh` or its token: that is visible only in the journal. Run `homelab-notify --test` after each token change.
 
 Store runtime secrets in `sops-nix` files under `/run/secrets/`:
 - `/run/secrets/alerting-ntfy-url`: Target `ntfy.sh` topic URL (required when alerting is active).
@@ -35,7 +35,7 @@ Enforce strict transport and payload hygiene in `curl`:
 - Enforce `--proto =https` by default; allow `=http,https` only when `homelab.alerting.allowInsecureHttp = true` in offline VM tests.
 - Pass `--silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 --max-time 15` and omit `--show-error` and `-v` so secret URLs never leak into `journald`.
 - Accept only one line with URL characters from the URL file, and only token characters from the token file, so a file cannot add `curl` directives. Pass all other text as cleaned arguments.
-- Retry transient failures up to 3 attempts with short backoff (`2s`, `5s`).
+- Retry transient failures up to 3 attempts with short backoff (`2s`, `5s`). With `--persist`, repeat this at each `homelab.alerting.retryIntervalSec` (5 minutes) until the server answers, so an internet outage does not lose an alert. A restart of the host does lose it. All automatic alerts use `--persist`.
 - Omit raw `journalctl` tails from external `ntfy.sh` messages because `ntfy.sh` relays through APNs and FCM.
 - Send only host name, source, unit or device name, priority (`urgent`, `high`, `default`), exit result, and UTC timestamp under 4 KB.
 - Inspect full logs over Tailscale SSH (`BR-01`).
@@ -58,7 +58,8 @@ Assert that `"homelab-alert@"` is not in `watchedUnits` to prevent recursive ale
 
 The module adds these `watchedUnits` when their modules are active, so missing services never create phantom stub units. Units that a host adds do not replace them:
 - `config.homelab.backups.enable or false` adds `"restic-backups-${config.homelab.backups.backupName}"`.
-- `config.services.sanoid.enable or false` adds `"sanoid"`.
+- `config.services.sanoid.enable or false` adds `"sanoid"`. `sanoid` ends with status 0 when a snapshot fails, so this does not find a missing snapshot.
+- `config.services.smartd.enable` adds `"smartd"`, and `config.boot.zfs.enabled` adds `"zfs-zed"`, because they send the disk and pool alerts.
 - `config.services.tailscale.enable or false` adds `"tailscale-key-expiry-check"`.
 - `config.services.zfs.autoScrub.enable or false` adds `"zfs-scrub"` (catches scrub command failures; ZED handles pool and scrub health events).
 - `config.homelab.vpnNetns.enable or false` adds `"netns@<namespace>"` and `"wg-netns"`.
@@ -78,7 +79,7 @@ Set a bounded `TimeoutStartSec` (such as `"6h"`) on the `restic` backup service 
 
 ### ZFS ZED (`services.zfs.zed`)
 
-Provide a thin adapter `homelab-notify-zed` that reads `ZEVENT_*` environment variables, discards `stdin`, and calls `homelab-notify`. The mail text contains device paths with serial numbers.
+Provide a thin adapter `homelab-notify-zed` that reads `ZEVENT_*` environment variables, discards `stdin`, and calls `homelab-notify` in a temporary unit, because ZED does not wait for a slow program. The mail text contains device paths with serial numbers.
 Configure `services.zfs.zed`:
 - Set `services.zfs.zed.enableMail = false` so ZED uses the custom mailer without a local MTA.
 - Set `ZED_EMAIL_ADDR = "root"`, `ZED_EMAIL_PROG = "${homelabNotifyZed}/bin/homelab-notify-zed"`, and `ZED_EMAIL_OPTS = "@ADDRESS@"`. ZED runs these options with `eval`, so do not add `@SUBJECT@`, which contains the pool name.
@@ -86,7 +87,7 @@ Configure `services.zfs.zed`:
 
 ### `smartd` (`services.smartd.notifications.mail`)
 
-Provide a thin adapter `homelab-notify-smartd` that reads `SMARTD_DEVICE` and `SMARTD_FAILTYPE`, discards `stdin`, and calls `homelab-notify`.
+Provide a thin adapter `homelab-notify-smartd` that reads `SMARTD_DEVICE` and `SMARTD_FAILTYPE`, discards `stdin`, and calls `homelab-notify` in a temporary unit.
 Set `services.smartd.notifications.mail` with `enable = true`, `recipient = "root"`, and `mailer = "${homelabNotifySmartd}/bin/homelab-notify-smartd"`.
 Preserve `-n standby,q` in [hosts/nas/default.nix](../../hosts/nas/default.nix) so routine checks do not wake spun-down HDDs.
 

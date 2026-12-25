@@ -85,11 +85,13 @@ pkgs.testers.runNixOSTest {
       homelab = {
         alerting = {
           allowInsecureHttp = true;
+          retryIntervalSec = 3;
           ntfy.tokenFile = "/run/secrets/alerting-ntfy-token";
           # The suffix is optional.
           watchedUnits = [
             "noisy.service"
             "flapping"
+            "offline"
           ];
         };
 
@@ -136,6 +138,7 @@ pkgs.testers.runNixOSTest {
           serviceConfig = {
             ExecStart = "${pkgs.python3}/bin/python3 ${mockServer}";
             RuntimeDirectory = "mock";
+            RuntimeDirectoryPreserve = true;
           };
         };
         # With oneshot, "systemctl start" waits for the result.
@@ -147,6 +150,10 @@ pkgs.testers.runNixOSTest {
           '';
         };
         flapping = {
+          serviceConfig.Type = "oneshot";
+          script = "exit 1";
+        };
+        offline = {
           serviceConfig.Type = "oneshot";
           script = "exit 1";
         };
@@ -259,6 +266,29 @@ pkgs.testers.runNixOSTest {
         )
         alert = wait_for_request("/dev/sdx")
         assert "failure: Health" in alert["body"] and "WX-123" not in alert["body"], alert
+
+    with subtest("A failed disk monitor sends an alert"):
+        # The VM has no SMART disk, so smartd fails.
+        nas.fail("systemctl start smartd.service")
+        wait_for_request("smartd.service")
+        assert "homelab-alert@" in nas.succeed("systemctl show -p OnFailure --value zfs-zed.service")
+
+    with subtest("Alerts wait until the server is available again"):
+        nas.succeed("systemctl stop mock-server.service")
+        nas.fail("systemctl start offline.service")
+        nas.succeed(
+            "ZEVENT_POOL=offlinepool ZEVENT_SUBCLASS=statechange "
+            "$(sed -n 's/^ZED_EMAIL_PROG=\"\\?\\([^\"]*\\).*/\\1/p' /etc/zfs/zed.d/zed.rc) </dev/null"
+        )
+        # Each delivery fails two times, so the first set of attempts is complete.
+        for text in ["homelab-alert@offline.service.service", "run-*.service"]:
+            nas.wait_until_succeeds(
+                f"test $(journalctl -u '{text}' | grep -c 'The delivery failed') -ge 2", timeout=90
+            )
+        nas.succeed("systemctl start mock-server.service")
+        wait_for_request("offline.service")
+        wait_for_request("offlinepool")
+        nas.wait_until_fails("systemctl list-jobs | grep -E 'homelab-alert|run-'", timeout=30)
 
     with subtest("Repeated failures of one unit are throttled"):
         for _ in range(4):

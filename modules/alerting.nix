@@ -22,7 +22,7 @@ let
   # Usage: send URL_FILE TOKEN_FILE [CURL_ARG...]. TOKEN_FILE can be empty.
   # curl reads the secrets from stdin, and each secret must match a strict pattern, so it cannot
   # add curl directives (BR-03). Put all other text in the arguments, never in the curl config.
-  # Errors do not show the URL or the token.
+  # Errors do not show the URL or the token. The status is 75 when a later attempt can succeed.
   sendFunction = ''
     export LC_ALL=C
     send() {
@@ -65,6 +65,9 @@ let
         esac
       done
       echo "ERROR: The delivery failed with HTTP status $code." >&2
+      case "$code" in
+        000 | 408 | 429 | 5??) return 75 ;;
+      esac
       return 1
     }
   '';
@@ -77,14 +80,19 @@ let
     ];
     text = sendFunction + ''
       usage() {
-        echo "Usage: homelab-notify --test | --source S --title T --message M [--priority urgent|high|default] [--tags T]" >&2
+        echo "Usage: homelab-notify --test | --source S --title T --message M [--priority urgent|high|default] [--tags T] [--persist]" >&2
         exit 2
       }
 
-      source="" title="" message="" priority=default tags=""
+      source="" title="" message="" priority=default tags="" persist=0
       while (($# > 0)); do
         if [[ "$1" == --test ]]; then
           source=test title="Test alert" message="The alert path works."
+          shift
+          continue
+        fi
+        if [[ "$1" == --persist ]]; then
+          persist=1
           shift
           continue
         fi
@@ -109,13 +117,19 @@ let
       body="$(printf 'Host: %s\nSource: %s\n%s\nPriority: %s\nTime: %s' "$host" \
         "$(clean "$source" 100)" "$(clean "$message" 2000)" "$priority" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
 
-      send ${lib.escapeShellArg cfg.ntfy.urlFile} ${
-        lib.escapeShellArg (lib.optionalString (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile)
-      } \
-        --header "Title: $host: $(clean "$title" 200)" \
-        --header "Priority: $priority" \
-        --header "Tags: $(clean "$tags" 100)" \
-        --data-raw "$body"
+      while true; do
+        status=0
+        send ${lib.escapeShellArg cfg.ntfy.urlFile} ${
+          lib.escapeShellArg (lib.optionalString (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile)
+        } \
+          --header "Title: $host: $(clean "$title" 200)" \
+          --header "Priority: $priority" \
+          --header "Tags: $(clean "$tags" 100)" \
+          --data-raw "$body" || status=$?
+        # Keep the alert until the internet connection or the server is available again.
+        ((persist && status == 75)) || exit "$status"
+        sleep ${toString cfg.retryIntervalSec}
+      done
     '';
   };
 
@@ -130,13 +144,27 @@ let
     '';
   };
 
+  # Send in a separate unit, because ZED and smartd must not wait for the delivery.
+  notifyInBackground = "${config.systemd.package}/bin/systemd-run --quiet --no-block --collect --expand-environment=no --property=Type=oneshot ${
+    lib.concatMapStringsSep " " (p: "--property=${p}") (
+      lib.mapAttrsToList (name: value: "${name}=${value}") sandbox
+    )
+  } -- ${lib.getExe notify} --persist";
+
+  sandbox = {
+    NoNewPrivileges = "yes";
+    PrivateTmp = "yes";
+    ProtectHome = "yes";
+    ProtectSystem = "strict";
+  };
+
   # The mail text contains device serial numbers and logs, so the adapters discard it.
   notifyZed = pkgs.writeShellApplication {
     name = "homelab-notify-zed";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
       cat >/dev/null
-      exec ${lib.getExe notify} --source zfs --title "ZFS problem" --priority urgent \
+      exec ${notifyInBackground} --source zfs --title "ZFS problem" --priority urgent \
         --message "Pool: ''${ZEVENT_POOL:-unknown}, event: ''${ZEVENT_SUBCLASS:-unknown}, device state: ''${ZEVENT_VDEV_STATE_STR:-none}"
     '';
   };
@@ -146,7 +174,7 @@ let
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
       cat >/dev/null
-      exec ${lib.getExe notify} --source smartd --title "Disk problem" --priority urgent \
+      exec ${notifyInBackground} --source smartd --title "Disk problem" --priority urgent \
         --message "Device: ''${SMARTD_DEVICE:-unknown}, failure: ''${SMARTD_FAILTYPE:-unknown}"
     '';
   };
@@ -182,6 +210,12 @@ in
       description = "Services that send an alert when they fail. The module adds the backup, storage, Tailscale, and VPN services of the active modules. Each name must be a service that exists on the host.";
     };
 
+    retryIntervalSec = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 300;
+      description = "Time between attempts to send an alert while the internet connection or the server is not available.";
+    };
+
     allowInsecureHttp = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -193,6 +227,9 @@ in
     homelab.alerting.watchedUnits =
       lib.optional backupsEnabled backupUnit
       ++ lib.optional config.services.sanoid.enable "sanoid"
+      # These services send the disk and pool alerts, so their own failure must not be silent.
+      ++ lib.optional config.services.smartd.enable "smartd"
+      ++ lib.optional config.boot.zfs.enabled "zfs-zed"
       ++ lib.optional config.services.tailscale.enable "tailscale-key-expiry-check"
       ++ lib.optional (config.boot.zfs.enabled && config.services.zfs.autoScrub.enable) "zfs-scrub"
       # The VPN units do not fail when they stop normally. The leak check finds a tunnel that is up
@@ -243,7 +280,8 @@ in
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe pingBackupDms;
-          };
+          }
+          // sandbox;
         };
       })
 
@@ -258,8 +296,9 @@ in
           serviceConfig = {
             Type = "oneshot";
             # systemd sets MONITOR_SERVICE_RESULT for a unit that OnFailure= starts.
-            ExecStart = "${lib.getExe notify} --source systemd --title \"Service failed\" --priority high --message \"Unit: %i, result: \${MONITOR_SERVICE_RESULT}\"";
-          };
+            ExecStart = "${lib.getExe notify} --persist --source systemd --title \"Service failed\" --priority high --message \"Unit: %i, result: \${MONITOR_SERVICE_RESULT}\"";
+          }
+          // sandbox;
         };
 
         # Without the secret files, the units above do nothing. Do not hide that.
