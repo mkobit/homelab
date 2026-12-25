@@ -80,6 +80,11 @@ let
   inputRuleBlocks = [
     ''
       ct state invalid drop
+
+      # Accept container replies to connections that this host opened to a 127.0.0.1 Podman port.
+      # conntrack restores the loopback address before this hook, so the next rule would drop them.
+      ct state established ct direction reply ct status dnat accept
+
       iifname != "lo" ip daddr 127.0.0.0/8 drop
       iifname != "lo" ip6 daddr ::1 drop
 
