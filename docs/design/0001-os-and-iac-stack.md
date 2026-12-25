@@ -24,7 +24,7 @@ Adopt **NixOS (stable flake) + Podman OCI containers** as the primary stack, bou
 
 1. Pin `flake.lock` to one stable NixOS release channel.
 2. Keep volatile user applications in OCI containers, never custom Nix source derivations.
-3. Require `nix flake check` in CI on every commit.
+3. Require `nix flake check` in CI on every change that is not documentation-only.
 
 ## Security and handoff mitigations
 
