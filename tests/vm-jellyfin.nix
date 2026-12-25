@@ -297,9 +297,8 @@ pkgs.testers.runNixOSTest {
 
       with subtest("LAN access returns after the interface disappears and returns"):
           nas_lan.succeed("ip link set eth1 down && ip link set eth1 name lost0")
-          nas_lan.wait_until_fails("systemctl is-active jellyfin-lan.socket", timeout=60)
+          client.fail(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample")
           nas_lan.succeed("ip link set lost0 name eth1 && ip link set eth1 up")
-          nas_lan.wait_until_succeeds("systemctl is-active jellyfin-lan.socket", timeout=60)
           client.wait_until_succeeds(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample | grep -q movie", timeout=60)
 
       with subtest("A different port on the LAN is closed"):

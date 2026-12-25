@@ -2,7 +2,6 @@
   config,
   lib,
   pkgs,
-  utils,
   ...
 }:
 
@@ -367,14 +366,9 @@ in
       # the INPUT rules in modules/firewall.nix apply to all LAN connections.
       sockets.jellyfin-lan = lib.mkIf lanConfigured {
         description = "Jellyfin HTTP socket on the home network";
-        # BindToDevice stops the socket when the interface disappears. The device unit starts it again.
-        wantedBy = [
-          "sockets.target"
-          "sys-subsystem-net-devices-${utils.escapeSystemdPath lanCfg.interface}.device"
-        ];
+        wantedBy = [ "sockets.target" ];
         socketConfig = {
           ListenStream = "${lanCfg.address}:${toString cfg.port}";
-          BindToDevice = lanCfg.interface;
           # Let the socket start before the interface gets its address.
           FreeBind = true;
         };

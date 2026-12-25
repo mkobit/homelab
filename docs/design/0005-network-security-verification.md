@@ -390,8 +390,9 @@ Controls:
 
 1. Each listener and rule uses the set address. Evaluation fails if LAN access is on and the address or interface is missing. It also fails for a wildcard, loopback, public, or Tailscale address, an interface that is not in `lanInterfaces`, and an empty or public source range.
 2. `nixos-fw` and `homelab-fw` both use policy `drop` on `input`. Both accept only this match: LAN interface, source range, LAN address, and the Jellyfin TCP port.
-3. The socket uses `BindToDevice`, so the kernel also rejects connections from other interfaces. The socket stops when the interface disappears, and the device unit starts it again when the interface returns.
-4. The `forward` chains have no new rule. IPv6 and UDP discovery stay closed.
+3. The `forward` chains have no new rule. IPv6 and UDP discovery stay closed.
+
+The socket does not use `BindToDevice`, because systemd then waits for the interface during boot, and a missing LAN interface delays `sockets.target` and `tailscaled`; the two `input` chains restrict the interface.
 
 One related `input` rule changes for all services. The rule that drops loopback destinations on interfaces other than `lo` also dropped container replies, because conntrack restores `127.0.0.1` before the `input` hook. As a result, no host process, which includes Tailscale Serve, could use a Podman port on `127.0.0.1`. `homelab-fw` now accepts `ct state established ct direction reply ct status dnat` before that rule. New connections from a different interface to `127.0.0.0/8` are still dropped.
 
