@@ -54,14 +54,14 @@ in
     environmentFiles = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Runtime environment files, for example a SOPS-decrypted /run/secrets path with ND_PASSWORDENCRYPTIONKEY. The service does not start while a file is missing.";
+      description = "Runtime environment files, for example a SOPS-decrypted /run/secrets path with ND_PASSWORDENCRYPTIONKEY. Set that key before you create the first account and keep it with the recovery secrets; without it, Navidrome uses a built-in key. The service does not start while a file is missing.";
     };
 
     tailscaleSidecar = {
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music.";
+        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music. On a new or reset instance, anyone who can connect can create the admin account, so keep this false until you create it through an SSH tunnel to 127.0.0.1:4533.";
       };
 
       authKeyFile = lib.mkOption {
