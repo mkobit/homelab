@@ -11,7 +11,7 @@ Each file is one NixOS module. [The NAS host](../hosts/nas/README.md) imports mo
 | Backups | `homelab.backups.*`, on by default | [modules/backups.nix:options.homelab.backups] |
 | Bazarr | `homelab.bazarr.*`, loopback port 6767 | [modules/bazarr.nix:options.homelab.bazarr] |
 | Firewall | `homelab.firewall.*`, `nftables` table `homelab-fw` | [modules/firewall.nix:options.homelab.firewall] [modules/firewall.nix:homelab-fw] |
-| Jellyfin | `homelab.jellyfin.*`, loopback port 8096 | [modules/jellyfin.nix:options.homelab.jellyfin] |
+| Jellyfin | `homelab.jellyfin.*`, loopback port 8096, optional LAN access | [modules/jellyfin.nix:options.homelab.jellyfin] |
 | OCI policy | Assertions on all OCI containers, no options | [modules/oci-policy.nix:ociImage.isPinned] |
 | Secrets | `homelab.secrets.*` for `sops-nix`, on by default | [modules/secrets.nix:options.homelab.secrets] |
 | ZFS storage | `sanoid` snapshots and conditional `disko` layout | [modules/storage-zfs.nix:services.sanoid] [modules/storage-zfs.nix:disko.devices] |
@@ -25,6 +25,8 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 ## Invariants
 
 - Bazarr and Jellyfin reject a listen address other than `127.0.0.1`. [modules/bazarr.nix:listenAddress] [modules/jellyfin.nix:listenAddress]
+- Jellyfin LAN access is off by default. It needs a private IPv4 address, an interface in `lanInterfaces`, and private source ranges. [modules/jellyfin.nix:lanAccess]
+- The firewall opens one LAN TCP port, and only for Jellyfin LAN access. [modules/firewall.nix:jellyfinLanInputRule]
 - Sidecar upstreams must be `127.0.0.1`, have at least one `tag:` value, and use unique host names. [modules/tailscale-sidecar.nix:upstreamHost] [modules/tailscale-sidecar.nix:enabledHostnames]
 - `tailscale0` must not be a trusted interface. [modules/tailscale.nix:trustedInterfaces]
 - The input and forward chains in `homelab-fw` use policy `drop`. [modules/firewall.nix:policy drop]
@@ -49,6 +51,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - ZFS storage: `sanoid` creates and prunes snapshots. [modules/storage-zfs.nix:autoprune]
 - Torrent stack: when a service uses the VPN and `leakCheck.enable` is on, runs a periodic external IP check. The check calls `ipCheckUrl` from the host and from the namespace. [modules/torrent-stack.nix:vpn-ip-leak-check]
 - Firewall: sets `net.ipv4.ip_forward` and `route_localnet` kernel values. [modules/firewall.nix:boot.kernel.sysctl]
+- Jellyfin LAN access: a systemd socket on the LAN address forwards to the loopback port. [modules/jellyfin.nix:jellyfin-lan]
 - Sidecars: each one runs a userspace `tailscaled`, keeps state under `/var/lib`, and can run `tailscale up` and `tailscale serve`. [modules/tailscale-sidecar.nix:mkServeScript]
 - Sidecars: if a node is not authenticated, the serve unit skips `tailscale serve` and exits successfully. [modules/tailscale-sidecar.nix:BackendState]
 - Backups: the prepare command stops the application service, dumps the database, and starts the service again. [modules/backups.nix:backupPrepareCommand]
