@@ -100,20 +100,53 @@ let
     runtimeInputs = [
       pkgs.coreutils
       postgresPkg
+      pkgs.sqlite
       pkgs.systemd
     ];
-    # restic-prepare.sh runs its arguments after the dump and before it restarts the service.
     text = ''
-      export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
-      export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
-      export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
-      export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
-
-      ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${
-        lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript)
-      }
-    '';
+      # Dumps contain password data, so only root can read new files.
+      umask 077
+      mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
+    ''
+    + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
+    + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
   };
+
+  stageCommand = lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript);
+
+  # The .backup command is safe while the application writes to the database.
+  sqliteDump =
+    name: dbFile:
+    let
+      dumpFile = "${cfg.prepare.dumpDir}/${name}.db";
+    in
+    ''
+      db_file=${lib.escapeShellArg dbFile}
+      dump_file=${lib.escapeShellArg dumpFile}
+      if [[ -e "$db_file" ]]; then
+        rm -f "$dump_file.part"
+        sqlite3 -bail "$db_file" ".timeout 10000" ".backup '$dump_file.part'"
+        integrity="$(sqlite3 "$dump_file.part" "PRAGMA integrity_check;")"
+        if [[ ! -s "$dump_file.part" || "$integrity" != "ok" ]]; then
+          echo "ERROR: SQLite dump failed the integrity check: $db_file" >&2
+          rm -f "$dump_file.part"
+          exit 1
+        fi
+        mv -f "$dump_file.part" "$dump_file"
+      else
+        echo "WARNING: SQLite database does not exist yet, skipped: $db_file" >&2
+      fi
+    '';
+
+  # restic-prepare.sh runs its arguments after the dump and before it restarts the service.
+  postgresDumpAndStage = ''
+    export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
+    export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
+    export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
+    export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
+
+    ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${stageCommand}
+  '';
 in
 {
   options.homelab.backups = {
@@ -194,6 +227,10 @@ in
         "**/thumbs/**"
         "**/encoded-video"
         "**/encoded-video/**"
+        # The dump in prepare.dumpDir replaces the live database, so do not match navidrome.db alone.
+        "**/navidrome/navidrome.db*"
+        "**/navidrome/cache"
+        "**/navidrome/cache/**"
       ];
       description = "Paths excluded from offsite backup (BR-05, ADR 0004).";
     };
@@ -220,7 +257,22 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Run atomic pg_dump and optional ZFS snapshot staging before backup.";
+        description = "Run the database dumps and optional ZFS snapshot staging before backup.";
+      };
+
+      postgresql = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Stop appService and dump dbName. Set to false only on a host without Immich, because the prepare step fails when the service or database does not exist.";
+      };
+
+      sqliteBackups = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = {
+          navidrome = "/var/lib/navidrome/navidrome.db";
+        };
+        description = "Live SQLite database files. Each one is dumped to <name>.db in dumpDir and checked before the backup. A file that does not exist yet gives a warning.";
       };
 
       appService = lib.mkOption {
@@ -262,6 +314,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.backups.prepare.sqliteBackups = lib.mkIf (config.homelab.navidrome.enable or false) {
+      navidrome = "${config.homelab.navidrome.dataDir}/navidrome.db";
+    };
+
     # Omit pruneOpts for append-only B2 Object Lock safety (ADR 0004, BR-06).
     services.restic.backups.${cfg.backupName} = {
       inherit (cfg)
