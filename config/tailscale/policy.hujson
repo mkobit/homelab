@@ -15,6 +15,7 @@
     "tag:photos": ["autogroup:admin"],
     "tag:media": ["autogroup:admin"],
     "tag:media-share": ["autogroup:admin"],
+    "tag:music": ["autogroup:admin"],
     "tag:admin-apps": ["autogroup:admin"],
     "tag:travel-tv": ["autogroup:admin"]
   },
@@ -67,6 +68,13 @@
       "src": ["autogroup:shared"],
       "dst": ["tag:media-share"],
       "ip": ["tcp:443"]
+    },
+
+    // 6. Music: HTTPS only, for admins and household family (ADR 0010)
+    {
+      "src": ["autogroup:admin", "group:family"],
+      "dst": ["tag:music"],
+      "ip": ["tcp:443"]
     }
   ],
 
@@ -90,6 +98,7 @@
         "tag:nas:22",
         "tag:photos:443",
         "tag:media:443",
+        "tag:music:443",
         "tag:admin-apps:443"
       ]
     },
@@ -98,7 +107,8 @@
       "proto": "tcp",
       "accept": [
         "tag:photos:443",
-        "tag:media:443"
+        "tag:media:443",
+        "tag:music:443"
       ],
       "deny": [
         "tag:nas:22",
@@ -116,6 +126,7 @@
       ],
       "deny": [
         "tag:photos:443",
+        "tag:music:443",
         "tag:nas:22",
         "tag:admin-apps:443",
         "tag:media-share:443"

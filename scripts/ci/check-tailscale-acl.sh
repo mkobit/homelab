@@ -200,7 +200,7 @@ def validate_policy(path: Path) -> list[str]:
                 errors.append(f"grants[{idx}] must not grant autogroup:internet to group:family or autogroup:shared")
 
         if "group:family" in src:
-            allowed_family_dst = {"tag:photos", "tag:media"}
+            allowed_family_dst = {"tag:photos", "tag:media", "tag:music"}
             if not set(dst).issubset(allowed_family_dst):
                 errors.append(f"grants[{idx}] for group:family must only target {sorted(allowed_family_dst)}, got {dst!r}")
             if ip != ["tcp:443"]:
