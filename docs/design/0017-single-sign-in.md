@@ -100,7 +100,7 @@ Break-glass login:
 
 - **Immich**: Keep password sign-in on. Open `/auth/login?autoLaunch=0`. If the password is lost, run [`immich-admin reset-admin-password`](https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/administration/server-commands.md) on the NAS.
 - **Bazarr**: Google sign-in [turns password sign-in off](https://github.com/morpheus65535/bazarr/blob/v1.6.3/frontend/src/pages/Settings/General/index.tsx). Keep a user and password hash in `config.yaml`. To recover, stop Bazarr on the NAS, change `auth.type` from `oidc` to `form`, and start it.
-- **Radarr 7.1.2**: [Only a Google session opens the page](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Http/Authentication/UiAuthorizationPolicyProvider.cs). Keep the password user. To recover, set `RADARR__AUTH__METHOD=Forms` and restart.
+- **Radarr 7.1.2**: [Only a Google session opens the page](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Http/Authentication/UiAuthorizationPolicyProvider.cs). Create the password user before the change to Google, because recovery needs it. Incomplete Google settings [fall back to password sign-in](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/NzbDrone.Core/Authentication/AuthenticationConfigurationExtensions.cs). To recover, set `RADARR__AUTH__METHOD=Forms` and restart.
 
 API keys work in all these cases, so automation continues. Bazarr and Radarr recovery comes from the source code and is not tested. Never use "no sign-in" as a recovery step.
 
@@ -108,7 +108,8 @@ API keys work in all these cases, so automation continues. Bazarr and Radarr rec
 
 - **Phone or browser**: TCP 443 to the app's sidecar, and the device's own internet to `accounts.google.com`.
 - **`immich-server`** (new): DNS, and TCP 443 to the internet.
-- **Bazarr and Radarr**: the same, but not a new path. Bazarr needs HTTPS for subtitles, and Radarr has it ([ADR 0014](0014-torrent-control-plane-tcp-bridge.md)).
+- **Bazarr** (new): the same. The current modules give Bazarr no internet path, and it also needs one for subtitles. `homelab-jmk` must open it.
+- **Radarr**: the same, and it has this path ([ADR 0014](0014-torrent-control-plane-tcp-bridge.md)).
 
 The Google hosts are `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, and `www.googleapis.com` ([Google's list](https://accounts.google.com/.well-known/openid-configuration)). Immich also downloads the profile picture from the address that Google sends in the `picture` claim. Addresses change, so a firewall rule cannot name the hosts (reasoned). No path from Google to the NAS and no new path between apps is necessary.
 
