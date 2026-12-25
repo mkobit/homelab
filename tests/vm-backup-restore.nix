@@ -94,7 +94,11 @@ pkgs.testers.runNixOSTest {
         serviceConfig = {
           Type = "simple";
           # Write on each start. The first start is before the pool exists, so ignore that failure.
-          ExecStartPre = "-${pkgs.coreutils}/bin/touch /tank/photos/written-after-restart";
+          # The backup restarts the service while the snapshots are staged, so also record that state.
+          ExecStartPre = [
+            "-${pkgs.coreutils}/bin/touch /tank/photos/written-after-restart"
+            "-${pkgs.bash}/bin/sh -c '${pkgs.util-linux}/bin/findmnt -rn -o TARGET,SOURCE,FSTYPE > /run/staged-mounts; ${pkgs.coreutils}/bin/stat -c %%a /run/restic-view > /run/staged-mode'"
+          ];
           ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
         };
       };
@@ -107,6 +111,7 @@ pkgs.testers.runNixOSTest {
         initialize = true;
         prepare.zfsDatasets = [
           "tank/photos"
+          "tank/photos/child"
           "tank/music"
           "tank/documents"
         ];
@@ -127,8 +132,10 @@ pkgs.testers.runNixOSTest {
     with subtest("Create ZFS datasets"):
         nas.succeed("truncate -s 512M /var/lib/tank.img")
         nas.succeed("zpool create tank /var/lib/tank.img")
-        for dataset in ("photos", "music", "documents"):
+        for dataset in ("photos", "photos/child", "music", "documents"):
             nas.succeed(f"zfs create tank/{dataset}")
+        nas.succeed("mkdir -m 0755 /run/restic-view")
+        nas.succeed("printf 'child-photo\n' > /tank/photos/child/child.jpg")
 
     with subtest("Seed PostgreSQL database and irreplaceable/excluded filesystem fixtures"):
         nas.succeed(
@@ -162,6 +169,7 @@ pkgs.testers.runNixOSTest {
         )
         for expected in (
             "/run/restic-view/photos/vacation.jpg",
+            "/run/restic-view/photos/child/child.jpg",
             "/run/restic-view/music/track.flac",
             "/run/restic-view/documents/tax-2025.pdf",
             "/var/backups/db/immich.dump",
@@ -180,6 +188,12 @@ pkgs.testers.runNixOSTest {
         nas.succeed("test -e /tank/photos/written-after-restart")
         assert "written-after-restart" not in snapshot_files, "Backup contains a write from after the restart"
         assert "/tank/photos" not in snapshot_files, "Backup contains live files of a staged dataset"
+        staged_mounts = nas.succeed("cat /run/staged-mounts")
+        for dataset in ("photos", "photos/child", "music", "documents"):
+            expected_mount = f"/run/restic-view/{dataset} tank/{dataset}@restic-staging zfs"
+            assert expected_mount in staged_mounts.splitlines(), f"Missing direct mount: {expected_mount}"
+        assert "/.zfs/" not in staged_mounts, "ZFS mounted a snapshot below the live dataset"
+        assert nas.succeed("cat /run/staged-mode").strip() == "700", "stagingRoot must have mode 0700"
         nas.fail("findmnt --list --noheadings --output TARGET | grep -F /run/restic-view")
         nas.fail("zfs list -H -t snapshot -o name | grep -F @restic-staging")
 

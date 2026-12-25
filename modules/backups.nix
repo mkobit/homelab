@@ -35,6 +35,15 @@ let
     "/bazarr"
   ];
 
+  # A later mount must not cover an earlier one: no duplicate paths, and no child before its parent.
+  stagedPathsAreVisible =
+    paths:
+    paths == [ ]
+    || (
+      lib.all (later: !(lib.hasPrefix "${later}/" "${lib.head paths}/")) (lib.tail paths)
+      && stagedPathsAreVisible (lib.tail paths)
+    );
+
   isForbiddenPath =
     path:
     let
@@ -48,6 +57,22 @@ let
     else
       pkgs.postgresql;
 
+  # Remove in reverse order, because a child snapshot is mounted below its parent.
+  cleanupScript = pkgs.writeShellApplication {
+    name = "homelab-restic-cleanup";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.util-linux
+      pkgs.zfs
+    ];
+    text = lib.concatMapStringsSep "\n" (dataset: ''
+      umount ${lib.escapeShellArg (stagedPath dataset)} 2>/dev/null || true
+      zfs destroy ${lib.escapeShellArg "${dataset}@restic-staging"} 2>/dev/null || true
+    '') (lib.reverseList stagedDatasets);
+  };
+
+  # Mount each snapshot directly. A path through <dataset>/.zfs/snapshot would automount the
+  # snapshot below the live dataset, where a container that starts can copy and pin the mount.
   stageScript = pkgs.writeShellApplication {
     name = "homelab-restic-stage";
     runtimeInputs = [
@@ -55,17 +80,18 @@ let
       pkgs.util-linux
       pkgs.zfs
     ];
-    text = lib.concatMapStringsSep "\n" (dataset: ''
-      dataset=${lib.escapeShellArg dataset}
-      snap_name="''${dataset}@restic-staging"
+    text = ''
+      # Remove the mounts and snapshots of an interrupted run.
+      ${lib.getExe cleanupScript}
+      # Set the mode also when the directory exists, so only root can read the staged data.
+      install -d -m 0700 ${lib.escapeShellArg cfg.prepare.stagingRoot}
+    ''
+    + lib.concatMapStringsSep "\n" (dataset: ''
+      snap_name=${lib.escapeShellArg "${dataset}@restic-staging"}
       mount_target=${lib.escapeShellArg (stagedPath dataset)}
-      mountpoint_dir="$(zfs get -H -o value mountpoint "$dataset")"
-      # Remove the mount and snapshot of an interrupted run. The mount keeps the snapshot busy.
-      umount "$mount_target" 2>/dev/null || true
-      zfs destroy "$snap_name" 2>/dev/null || true
       zfs snapshot "$snap_name"
       mkdir -p "$mount_target"
-      mount --bind -o ro "''${mountpoint_dir}/.zfs/snapshot/restic-staging" "$mount_target"
+      mount -t zfs -o ro "$snap_name" "$mount_target"
     '') stagedDatasets;
   };
 
@@ -87,19 +113,6 @@ let
         lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript)
       }
     '';
-  };
-
-  cleanupScript = pkgs.writeShellApplication {
-    name = "homelab-restic-cleanup";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.util-linux
-      pkgs.zfs
-    ];
-    text = lib.concatMapStringsSep "\n" (dataset: ''
-      umount ${lib.escapeShellArg (stagedPath dataset)} 2>/dev/null || true
-      zfs destroy ${lib.escapeShellArg "${dataset}@restic-staging"} 2>/dev/null || true
-    '') stagedDatasets;
   };
 in
 {
@@ -237,13 +250,13 @@ in
       zfsDatasets = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
-        description = "Optional ZFS datasets to snapshot while appService is stopped and to bind-mount read-only under stagingRoot, without the pool name.";
+        description = "Optional ZFS datasets to snapshot while appService is stopped and to mount read-only under stagingRoot, without the pool name. Child datasets are not included; list each one after its parent.";
       };
 
       stagingRoot = lib.mkOption {
         type = lib.types.str;
         default = "/run/restic-view";
-        description = "Base directory for read-only ZFS snapshot bind mounts.";
+        description = "Dedicated base directory for read-only ZFS snapshot mounts. The prepare command sets its mode to 0700.";
       };
     };
   };
@@ -291,6 +304,10 @@ in
           ) cfg.paths
         ) stagedDatasets;
         message = "homelab.backups.paths must include the staged path (stagingRoot and the dataset name without the pool) of each dataset in prepare.zfsDatasets (ADR 0004)";
+      }
+      {
+        assertion = stagedPathsAreVisible (map stagedPath stagedDatasets);
+        message = "homelab.backups.prepare.zfsDatasets must not give two datasets the same staged path, and must list each parent dataset before its children (ADR 0004)";
       }
       {
         assertion = (cfg.repository != null) != (cfg.repositoryFile != null);
