@@ -95,6 +95,12 @@ pkgs.testers.runNixOSTest {
         check = nas.succeed(f"sqlite3 /tmp/restore{dump} 'PRAGMA integrity_check; SELECT id FROM t;'")
         assert check.split() == ["ok", "42"], f"Unexpected dump content: {check}"
 
+    with subtest("BR-06: an empty live database stops the backup and keeps the good dump"):
+        good_dump = nas.succeed(f"sha256sum {dump}")
+        nas.succeed("truncate -s 0 /var/lib/navidrome/navidrome.db")
+        nas.fail(backup)
+        assert nas.succeed(f"sha256sum {dump}") == good_dump, "The failed backup changed the good dump"
+
     with subtest("ADR 0006: the disabled module registers no units"):
         nas_disabled.fail("systemctl list-unit-files | grep -i navidrome")
   '';

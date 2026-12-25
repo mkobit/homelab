@@ -123,18 +123,20 @@ let
     ''
       db_file=${lib.escapeShellArg dbFile}
       dump_file=${lib.escapeShellArg dumpFile}
-      if [[ -e "$db_file" ]]; then
+      if [[ -s "$db_file" ]]; then
         rm -f "$dump_file.part"
-        sqlite3 -bail "$db_file" ".timeout 10000" ".backup '$dump_file.part'"
-        integrity="$(sqlite3 "$dump_file.part" "PRAGMA integrity_check;")"
-        if [[ ! -s "$dump_file.part" || "$integrity" != "ok" ]]; then
-          echo "ERROR: SQLite dump failed the integrity check: $db_file" >&2
+        if ! sqlite3 -bail "$db_file" ".timeout 10000" ".backup '$dump_file.part'" ||
+          [[ ! -s "$dump_file.part" || "$(sqlite3 "$dump_file.part" "PRAGMA integrity_check;")" != "ok" ]]; then
+          echo "ERROR: The SQLite dump failed or is damaged: $db_file" >&2
           rm -f "$dump_file.part"
           exit 1
         fi
         mv -f "$dump_file.part" "$dump_file"
+      elif [[ -e "$db_file" || -e "$dump_file" ]]; then
+        echo "ERROR: The SQLite database is empty or missing: $db_file. The backup stopped and kept the last dump, if there is one: $dump_file" >&2
+        exit 1
       else
-        echo "WARNING: SQLite database does not exist yet, skipped: $db_file" >&2
+        echo "WARNING: There is no SQLite database yet, so there is nothing to dump: $db_file" >&2
       fi
     '';
 
@@ -272,7 +274,7 @@ in
         example = {
           navidrome = "/var/lib/navidrome/navidrome.db";
         };
-        description = "Live SQLite database files. Each one is dumped to <name>.db in dumpDir and checked before the backup. A file that does not exist yet gives a warning.";
+        description = "Live SQLite database files. Each one is dumped to <name>.db in dumpDir and checked before the backup. A database that never existed gives a warning. An empty database, or a missing one that has a dump, stops the backup. After an intentional reset, or when you retire the service, delete the old dump.";
       };
 
       appService = lib.mkOption {
