@@ -217,23 +217,19 @@ in
       default =
         # Anchor each pattern to the folder of the application that makes the data. A pattern such as
         # **/movies also skips a personal folder with that name. Restic excludes all children too.
-        lib.concatMap
-          (root: [
-            "${root}/media"
-            "${root}/photos/thumbs"
-            "${root}/photos/encoded-video"
-          ])
-          [
-            defaultDataRoot
-            cfg.prepare.stagingRoot
-          ]
+        map (root: "${root}/media") [
+          defaultDataRoot
+          cfg.prepare.stagingRoot
+          # The media applications use this root when there is no data pool.
+          "/var/lib"
+        ]
         ++ [
           "/var/lib/bazarr"
           # The dump in prepare.dumpDir replaces the live database.
           "${navidromeDataDir}/navidrome.db*"
           "${navidromeDataDir}/cache"
         ];
-      defaultText = lib.literalMD "`media`, `photos/thumbs`, and `photos/encoded-video` below the data pool mount point and below `prepare.stagingRoot`, then the Bazarr state and the live Navidrome database and cache";
+      defaultText = lib.literalMD "`media` below the data pool mount point, below `prepare.stagingRoot`, and below `/var/lib`, then the Bazarr state and the live Navidrome database and cache";
       description = "Paths excluded from offsite backup (BR-05, ADR 0004). Use absolute paths, because a relative or `**` pattern can skip personal folders without a message.";
     };
 

@@ -154,6 +154,8 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     # Personal folders with the name of a replaceable media folder or of an application cache.
     personal_files = [
+        "photos/thumbs/scan.jpg",
+        "photos/encoded-video/birthday.mp4",
         "photos/trip/movies/birthday.mp4",
         "photos/trip/thumbs/drawing.jpg",
         "photos/trip/encoded-video/birthday.mp4",
@@ -166,8 +168,6 @@ pkgs.testers.runNixOSTest {
         "documents/encoded-video/notes.txt",
     ]
     replaceable_files = [
-        "photos/thumbs/user/thumb.webp",
-        "photos/encoded-video/user/clip.mp4",
         "media/movies/movie.mkv",
         "media/tv/episode.mkv",
         "media/downloads/file.iso",
@@ -196,13 +196,11 @@ pkgs.testers.runNixOSTest {
             "\"CREATE TABLE assets (id INT PRIMARY KEY, path TEXT); "
             "INSERT INTO assets VALUES (1, '/tank/photos/vacation.jpg');\""
         )
-        nas.succeed("mkdir -p /tank/photos/canary /tank/photos/thumbs /tank/photos/encoded-video /tank/music/temp-cache /tank/documents /tank/media/movies")
+        nas.succeed("mkdir -p /tank/photos/canary /tank/music/temp-cache /tank/documents /tank/media/movies")
         nas.succeed("printf 'irreplaceable-photo-bytes\n' > /tank/photos/vacation.jpg")
         nas.succeed("printf 'canary-sample-bytes\n' > /tank/photos/canary/sample.jpg")
         nas.succeed("printf 'irreplaceable-music-bytes\n' > /tank/music/track.flac")
         nas.succeed("printf 'irreplaceable-doc-bytes\n' > /tank/documents/tax-2025.pdf")
-        nas.succeed("printf 'regenerable-thumb\n' > /tank/photos/thumbs/thumb1.webp")
-        nas.succeed("printf 'regenerable-video\n' > /tank/photos/encoded-video/clip.mp4")
         nas.succeed("touch /tank/music/temp-cache/.nobackup")
         nas.succeed("printf 'skip-nobackup\n' > /tank/music/temp-cache/skip.mp3")
         nas.succeed("printf 'replaceable-movie\n' > /tank/media/movies/big-movie.mkv")
@@ -232,8 +230,6 @@ pkgs.testers.runNixOSTest {
             assert expected in snapshot_files, f"Missing expected path {expected} in snapshot"
 
         for excluded in (
-            "thumb1.webp",
-            "clip.mp4",
             "skip.mp3",
             "big-movie.mkv",
         ):
