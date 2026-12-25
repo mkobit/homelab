@@ -180,7 +180,7 @@ pkgs.testers.runNixOSTest {
         assert requests() == []
 
     # Make the secrets at runtime, so no store path can contain them.
-    topic, token, dms = nas.succeed("for i in 1 2 3; do tr -dc a-z0-9 </dev/urandom | head -c 24; echo; done").split()
+    topic, token, dms = nas.succeed("for i in 1 2 3; do od -An -N12 -tx1 /dev/urandom | tr -d ' '; done").split()
     nas.succeed(
         "mkdir -p /run/secrets && cd /run/secrets && umask 077 && "
         f"echo http://127.0.0.1:8099/{topic} >alerting-ntfy-url && echo {token} >alerting-ntfy-token && "
