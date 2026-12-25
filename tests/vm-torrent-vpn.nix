@@ -6,6 +6,17 @@
   torrentStackModule ? ../modules/torrent-stack.nix,
 }:
 
+let
+  fixtureImage = pkgs.dockerTools.buildImage {
+    name = "localhost/arr-network-fixture";
+    tag = "test";
+    copyToRoot = pkgs.busybox;
+    config.Cmd = [
+      "/bin/sleep"
+      "3600"
+    ];
+  };
+in
 pkgs.testers.runNixOSTest {
   name = "homelab-torrent-vpn";
 
@@ -60,24 +71,39 @@ pkgs.testers.runNixOSTest {
           };
         };
 
-        # Prevent offline VM boot from attempting OCI image pulls from lscr.io.
-        systemd.services = {
-          podman-qbittorrent = {
-            wantedBy = lib.mkForce [ ];
-            # Record when the real unit dependencies allow startup, then skip the OCI pull.
-            serviceConfig.ExecCondition = pkgs.writeShellScript "check-qbittorrent-startup" ''
-              touch /run/qbittorrent-startup-allowed
-              exit 1
-            '';
+        systemd = {
+          # Prevent offline VM boot from attempting OCI image pulls from lscr.io.
+          services = {
+            podman-qbittorrent = {
+              wantedBy = lib.mkForce [ ];
+              # Record when the real unit dependencies allow startup, then skip the OCI pull.
+              serviceConfig.ExecCondition = pkgs.writeShellScript "check-qbittorrent-startup" ''
+                touch /run/qbittorrent-startup-allowed
+                exit 1
+              '';
+            };
+            podman-prowlarr.wantedBy = lib.mkForce [ ];
+            podman-radarr.wantedBy = lib.mkForce [ ];
+            podman-sonarr.wantedBy = lib.mkForce [ ];
+            podman-lidarr.wantedBy = lib.mkForce [ ];
           };
-          podman-prowlarr.wantedBy = lib.mkForce [ ];
-          podman-radarr.wantedBy = lib.mkForce [ ];
-          podman-sonarr.wantedBy = lib.mkForce [ ];
-          podman-lidarr.wantedBy = lib.mkForce [ ];
+
+          tmpfiles.rules = [
+            "d /var/lib/media/downloads 0755 root root -"
+            "d /var/lib/media/movies 0755 root root -"
+            "d /var/lib/torrent-stack/radarr 0755 root root -"
+          ];
+
+          # The test controls when the leak check starts.
+          timers.vpn-ip-leak-check.wantedBy = lib.mkForce [ ];
         };
 
-        # The test controls when the leak check starts.
-        systemd.timers.vpn-ip-leak-check.wantedBy = lib.mkForce [ ];
+        # A running manager with the real networks and an offline image.
+        virtualisation.oci-containers.containers.radarr = {
+          image = lib.mkForce "localhost/arr-network-fixture:test";
+          imageFile = fixtureImage;
+          pull = "never";
+        };
 
         environment.systemPackages = with pkgs; [
           bash
@@ -87,6 +113,7 @@ pkgs.testers.runNixOSTest {
           netcat
           nftables
           procps
+          socat
           wireguard-tools
         ];
       };
@@ -94,7 +121,10 @@ pkgs.testers.runNixOSTest {
     vpn_peer =
       { lib, pkgs, ... }:
       {
-        virtualisation.vlans = [ 2 ]; # VLAN 2 = simulated ISP/WAN
+        virtualisation.vlans = [
+          2
+          1
+        ]; # eth1 = simulated ISP/WAN (VLAN 2), eth2 = LAN (VLAN 1)
         networking.firewall.enable = false;
 
         networking.interfaces.eth1.ipv4.addresses = lib.mkForce [
@@ -110,6 +140,7 @@ pkgs.testers.runNixOSTest {
           netcat
           nftables
           python3
+          socat
           wireguard-tools
         ];
       };
@@ -134,7 +165,6 @@ pkgs.testers.runNixOSTest {
 
     nas.wait_for_unit("multi-user.target")
     nas.wait_for_unit("netns@vpn.service")
-    nas.wait_for_unit("prowlarr-control-proxy.socket")
     vpn_peer.wait_for_unit("multi-user.target")
 
     peer_wan_ip = vpn_peer.succeed(
@@ -218,6 +248,7 @@ pkgs.testers.runNixOSTest {
         nas.fail("systemctl start podman-qbittorrent.service")
         nas.fail("test -e /run/qbittorrent-startup-allowed")
         nas.fail("ip -n vpn link show dev wg0")
+        nas.fail("systemctl is-active --quiet qbt-control-proxy.socket")
         nas.succeed(f"curl --fail --max-time 5 http://{peer_wan_ip}:8081/ip")
 
         vpn_peer.succeed(
@@ -248,9 +279,61 @@ pkgs.testers.runNixOSTest {
                 f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit} ({exec_path})"
             )
 
-        nas.succeed("systemctl is-active --quiet prowlarr-control-proxy.socket")
-        sock_mode = nas.succeed("stat -c '%a' /run/prowlarr-control/webui.sock").strip()
-        assert sock_mode == "660", f"Expected prowlarr socket mode 660, got: {sock_mode!r}"
+    # Print a marker and keep the connection open. Listen on all addresses, as the real apps do.
+    def serve(machine, name, port, properties=""):
+        machine.succeed(
+            f"systemd-run --unit=fake-{name} {properties} ${pkgs.socat}/bin/socat "
+            f"TCP4-LISTEN:{port},reuseaddr,fork SYSTEM:'echo {name}-ok; ${pkgs.coreutils}/bin/sleep 600'"
+        )
+
+    def connect(address, port, prefix=""):
+        return f"{prefix} sh -c 'timeout 3 nc {address} {port} </dev/null | grep -q -- -ok'"
+
+    # Fail the connection, and prove that its packets arrived at the firewall.
+    def assert_blocked(machine, interface, address, port, prefix="", netns=""):
+        nas.succeed(
+            f"{netns} nft 'add table inet probe; flush table inet probe; "
+            "add chain inet probe pre { type filter hook prerouting priority -350; }; "
+            f"add rule inet probe pre iifname {interface} ip daddr {address} tcp dport {port} counter'"
+        )
+        machine.fail(connect(address, port, prefix))
+        rules = json.loads(nas.succeed(f"{netns} nft --json list table inet probe"))
+        assert sum_nft_counters(rules) > 0, f"No packet to {address}:{port} arrived on {interface}"
+
+    in_vpn = "--property=NetworkNamespacePath=/run/netns/vpn"
+    serve(nas, "qbt", 8080, in_vpn)
+    serve(nas, "prowlarr", 9696, in_vpn)
+    nas.succeed("systemctl start podman-radarr.service")
+    radarr = "podman exec radarr"
+    run_fixture = "podman run --rm --pull never --network"
+    fixture_image = "localhost/arr-network-fixture:test"
+
+    with subtest("Managers and host processes reach the control listeners"):
+        for port in [8080, 9696]:
+            nas.succeed(connect("127.0.0.1", port))
+            nas.succeed(connect("10.89.98.1", port, radarr))
+
+    with subtest("Other bridges, LAN, WAN, and VPN peers cannot reach the control listeners"):
+        # The podman-arr container has the same network as default-mode Prowlarr.
+        for network, interface in [("podman-arr", "podman-arr"), ("podman", "podman0")]:
+            assert_blocked(nas, interface, "10.89.98.1", 8080, f"{run_fixture} {network} {fixture_image}")
+        for gateway, peer_if, nas_if in [("192.168.1.1", "eth2", "eth1"), ("192.168.2.2", "eth1", "eth2")]:
+            vpn_peer.succeed(f"ip route replace 10.89.98.1/32 via {gateway} dev {peer_if}")
+            assert_blocked(vpn_peer, nas_if, "10.89.98.1", 8080)
+        assert_blocked(vpn_peer, "wg0", "10.200.0.2", 8080, netns="ip netns exec vpn")
+
+    with subtest("Manager egress is limited to TCP 443 on public addresses"):
+        public_ip = "198.51.100.10"
+        private_ips = [peer_wan_ip, "100.64.0.10", "169.254.10.10", "192.0.0.10", "198.18.0.10"]
+        serve(vpn_peer, "https", 443)
+        serve(vpn_peer, "other", 8443)
+        for address in [public_ip, *private_ips[1:]]:
+            vpn_peer.succeed(f"ip addr add {address}/32 dev eth1")
+            nas.succeed(f"ip route add {address}/32 via {peer_wan_ip} dev eth2")
+        nas.succeed(connect(public_ip, 443, radarr))
+        for address, port in [(public_ip, 8443), *((ip, 443) for ip in private_ips)]:
+            nas.succeed(connect(address, port))
+            assert_blocked(nas, "podman-arr", address, port, radarr)
 
     with subtest("IPv6 disabled in netns/vpn"):
         assert nas.succeed("ip netns exec vpn sysctl -n net.ipv6.conf.all.disable_ipv6").strip() == "1"
@@ -274,7 +357,23 @@ pkgs.testers.runNixOSTest {
         assert "IP leak detected" in out, f"Expected 'IP leak detected' in output, got: {out!r}"
 
     with subtest("Killswitch blocks egress and leak-check fails when WireGuard is down"):
+        nas.succeed("systemd-run --unit=held-stream ${pkgs.socat}/bin/socat -u TCP:127.0.0.1:8080 STDOUT")
+        nas.wait_until_succeeds("journalctl -u held-stream | grep -q qbt-ok", timeout=30)
+        nas.succeed("systemctl is-active --quiet held-stream.service")
         nas.succeed("systemctl stop wg-netns.service")
+
+        # The simulated web UI still runs, so only the VPN stop can close the stream.
+        nas.succeed("systemctl is-active --quiet fake-qbt.service")
+        nas.wait_until_fails("systemctl is-active --quiet held-stream.service", timeout=10)
+        nas.fail(connect("127.0.0.1", 8080))
+        nas.fail(connect("10.89.98.1", 8080, radarr))
+        # The leak check is skipped, and it does not start the VPN.
+        nas.succeed("systemctl start vpn-ip-leak-check.service")
+        nas.wait_until_succeeds("journalctl -u vpn-ip-leak-check | grep -q \"Skipped due to 'exec-condition'\"", timeout=30)
+        nas.fail("systemctl is-active --quiet wg-netns.service")
+
+        nas.succeed(connect(public_ip, 443))
+        nas.fail(connect(public_ip, 443, "ip netns exec vpn"))
         nas.fail("ip -n vpn link show dev wg0")
         nas.fail(f"ip netns exec vpn nc -z -w 2 {peer_wan_ip} 9999")
         nas.succeed(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999 || true")
@@ -283,7 +382,7 @@ pkgs.testers.runNixOSTest {
         leaked_packets = sum_nft_counters(counters)
         assert leaked_packets == 0, f"Expected 0 leaked WAN packets, observed {leaked_packets}"
 
-        # Run check-ip-leak.sh directly because vpn-ip-leak-check.service has Requires=wg-netns.service.
+        # Run check-ip-leak.sh directly because vpn-ip-leak-check.service does not run without the VPN.
         nas.fail(
             "IP_CHECK_URL=http://192.168.2.1:8081/ip "
             "VPN_NAMESPACE=vpn "
@@ -291,5 +390,9 @@ pkgs.testers.runNixOSTest {
             "VPN_RESOLV_CONF=/etc/netns/vpn/resolv.conf "
             "bash ${../scripts/vpn/check-ip-leak.sh}"
         )
+
+    with subtest("The control listeners return with the VPN"):
+        nas.succeed("systemctl start wg-netns.service")
+        nas.succeed(connect("10.89.98.1", 8080, radarr))
   '';
 }

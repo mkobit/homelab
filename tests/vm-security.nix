@@ -35,11 +35,7 @@ pkgs.testers.runNixOSTest {
           addresses = [ "10.200.0.2/24" ];
           dnsServers = [ "10.200.0.1" ];
           boundServices = [ "qbt-sim" ];
-          controlProxy = {
-            enable = true;
-            socketPath = "/run/qbt-control/webui.sock";
-            targetPort = 8080;
-          };
+          controlProxy.ports.qbt = 8080;
         };
 
         environment.systemPackages = with pkgs; [
@@ -184,7 +180,7 @@ pkgs.testers.runNixOSTest {
         "EOF"
     )
 
-    # Write WireGuard config on nas and start wg-netns + qbt-sim + Unix proxy
+    # Write WireGuard config on nas and start wg-netns + qbt-sim + control proxy
     nas_conf = (
         "[Interface]\n"
         f"PrivateKey = {nas_priv}\n\n"
@@ -252,15 +248,15 @@ pkgs.testers.runNixOSTest {
         nas.succeed("nft -f - <<'EOF'\n" + netavark_nft + "EOF")
         lan_client.fail(f"curl -sf --max-time 2 http://{nas_lan_ip}:8080")
 
-    with subtest("BR-02: control plane works via Unix socket proxy and is unreachable from LAN"):
+    with subtest("BR-02: control plane works via loopback proxy and is unreachable from LAN"):
         binds_to = nas.succeed("systemctl show -p BindsTo --value qbt-sim.service").strip()
         assert "wg-netns.service" in binds_to, f"Expected wg-netns.service in BindsTo, got: {binds_to!r}"
-        sock_stat = nas.succeed("stat -c '%a %G' /run/qbt-control/webui.sock").strip()
-        assert sock_stat == "660 qbt-ctrl", f"Unexpected socket permissions/group: {sock_stat!r}"
-        out = nas.succeed("curl -sf --unix-socket /run/qbt-control/webui.sock http://localhost/")
+        listeners = nas.succeed("ss -Hltn 'sport = :8080' | awk '{print $4}'").split()
+        assert listeners == ["127.0.0.1:8080"], f"Unexpected control listeners: {listeners!r}"
+        out = nas.succeed("curl -sf http://127.0.0.1:8080/")
         assert "qbt-ok" in out, f"Unexpected control-plane response: {out!r}"
         nas.wait_for_unit("qbt-control-proxy.service")
-        lan_client.fail("nc -z -w 2 10.89.98.1 8080")
+        lan_client.fail(f"nc -z -w 2 {nas_lan_ip} 8080")
 
     with subtest("BR-02: VPN namespace routes via wg0 and blocks IPv6, DNS, and LAN"):
         vpn_out = nas.succeed("ip netns exec vpn curl -sf --max-time 3 http://10.200.0.1/")
@@ -295,7 +291,8 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl stop wg-netns.service")
         nas.fail("systemctl is-active --quiet qbt-sim.service")
         nas.fail("systemctl is-active --quiet qbt-control-proxy.service")
-        nas.fail("curl -sf --max-time 2 --unix-socket /run/qbt-control/webui.sock http://localhost/")
+        nas.fail("curl -sf --max-time 2 http://127.0.0.1:8080/")
+        nas.fail("systemctl is-active --quiet wg-netns.service")
 
         nas.fail(f"ip netns exec vpn nc -z -w 2 {peer_wan_ip} 9999")
         nas.succeed(f"printf leak | ip netns exec vpn nc -u -w 1 {peer_wan_ip} 9999 || true")

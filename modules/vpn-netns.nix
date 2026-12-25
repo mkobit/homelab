@@ -44,6 +44,15 @@ let
         oifname "lo" accept
         oifname "${cfg.interfaceName}" meta nfproto ipv4 accept
       }
+      ${lib.optionalString (cfg.controlProxy.ports != { }) ''
+        # Web UIs listen on all addresses by default. Reject VPN peers.
+        chain input {
+          type filter hook input priority 0; policy accept;
+          iifname != "lo" tcp dport { ${
+            lib.concatMapStringsSep ", " toString (lib.attrValues cfg.controlProxy.ports)
+          } } drop
+        }
+      ''}
     }
     EOF
   '';
@@ -138,34 +147,22 @@ in
     };
 
     controlProxy = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Expose a Unix domain socket via systemd-socket-proxyd for *arr control-plane isolation.";
+      ports = lib.mkOption {
+        type = lib.types.attrsOf lib.types.port;
+        default = { };
+        example = {
+          qbt = 8080;
+        };
+        description = ''
+          Web UI ports in the VPN namespace that the host can reach. Each entry
+          makes a <name>-control-proxy socket on the same port of each listen address.
+        '';
       };
 
-      socketPath = lib.mkOption {
-        type = lib.types.str;
-        default = "/run/qbt-control/webui.sock";
-        description = "Unix domain socket path listening for *arr control-plane connections.";
-      };
-
-      socketGroup = lib.mkOption {
-        type = lib.types.str;
-        default = "qbt-ctrl";
-        description = "Group owning the control-plane Unix domain socket (mode 0660).";
-      };
-
-      targetAddress = lib.mkOption {
-        type = lib.types.str;
-        default = "127.0.0.1";
-        description = "Loopback target address inside the VPN namespace for systemd-socket-proxyd.";
-      };
-
-      targetPort = lib.mkOption {
-        type = lib.types.port;
-        default = 8080;
-        description = "Target port inside the VPN namespace for systemd-socket-proxyd.";
+      listenAddresses = lib.mkOption {
+        type = lib.types.listOf (lib.types.strMatching "127\\.0\\.0\\.1|10(\\.[0-9]{1,3}){3}");
+        default = [ "127.0.0.1" ];
+        description = "Host loopback and container bridge addresses for the control sockets (BR-01).";
       };
     };
   };
@@ -195,10 +192,6 @@ in
       nftables
       wireguard-tools
     ];
-
-    users.groups = lib.mkIf cfg.controlProxy.enable {
-      ${cfg.controlProxy.socketGroup} = { };
-    };
 
     systemd.services = {
       "netns@${cfg.namespace}" = {
@@ -234,28 +227,25 @@ in
         };
       };
     }
-    // lib.optionalAttrs cfg.controlProxy.enable {
-      qbt-control-proxy = {
-        description = "Unix socket proxy to qBittorrent WebUI inside netns/${cfg.namespace}";
-        bindsTo = [ "wg-netns.service" ];
-        requires = [
-          "wg-netns.service"
-          "qbt-control-proxy.socket"
-        ];
-        after = [
-          "wg-netns.service"
-          "qbt-control-proxy.socket"
-        ];
+    // lib.mapAttrs' (
+      name: port:
+      lib.nameValuePair "${name}-control-proxy" {
+        description = "TCP proxy to the ${name} web UI inside netns/${cfg.namespace}";
+        # Requisite, not Requires: a connection must not start a stopped VPN.
+        requisite = [ "wg-netns.service" ];
+        partOf = [ "wg-netns.service" ];
+        after = [ "wg-netns.service" ];
         serviceConfig = {
           NetworkNamespacePath = netnsPath;
-          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd ${cfg.controlProxy.targetAddress}:${toString cfg.controlProxy.targetPort}";
+          ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString port}";
+          DynamicUser = true;
           PrivateTmp = true;
           NoNewPrivileges = true;
           ProtectSystem = "strict";
           ProtectHome = true;
         };
-      };
-    }
+      }
+    ) cfg.controlProxy.ports
     // lib.genAttrs cfg.boundServices (_: {
       bindsTo = [ "wg-netns.service" ];
       requires = [ "wg-netns.service" ];
@@ -266,19 +256,24 @@ in
       };
     });
 
-    systemd.sockets = lib.mkIf cfg.controlProxy.enable {
-      qbt-control-proxy = {
-        description = "Control-plane Unix socket for *arr access to qBittorrent WebUI";
-        wantedBy = [ "sockets.target" ];
+    # The sockets open after the VPN is ready and close when it stops (BR-02).
+    systemd.sockets = lib.mapAttrs' (
+      name: port:
+      lib.nameValuePair "${name}-control-proxy" {
+        description = "Control sockets for the ${name} web UI inside netns/${cfg.namespace}";
+        wantedBy = [ "wg-netns.service" ];
+        bindsTo = [ "wg-netns.service" ];
+        after = [ "wg-netns.service" ];
+        # The default Before=sockets.target makes an ordering cycle with wg-netns.service.
+        unitConfig.DefaultDependencies = false;
+        before = [ "shutdown.target" ];
+        conflicts = [ "shutdown.target" ];
         socketConfig = {
-          ListenStream = cfg.controlProxy.socketPath;
-          SocketMode = "0660";
-          SocketUser = "root";
-          SocketGroup = cfg.controlProxy.socketGroup;
-          DirectoryMode = "0750";
-          RemoveOnStop = true;
+          ListenStream = map (address: "${address}:${toString port}") cfg.controlProxy.listenAddresses;
+          # Podman creates the bridge address only when a container uses the bridge.
+          FreeBind = true;
         };
-      };
-    };
+      }
+    ) cfg.controlProxy.ports;
   };
 }

@@ -94,7 +94,11 @@ let
       ${name} = {
         inherit (svcCfg) image environmentFiles;
         ports = [ "127.0.0.1:${toString svcCfg.port}:${toString svcCfg.port}" ];
-        environment = commonEnv;
+        environment =
+          commonEnv
+          # Overrides the saved setting: private and loopback clients must also sign in.
+          // lib.optionalAttrs (managers ? ${name}) { "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled"; };
+        networks = lib.optionals (managers ? ${name}) managerNetworks;
         volumes = [
           "${cfg.configRoot}/${name}:/config"
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
@@ -107,6 +111,57 @@ let
     };
 
   prowlarrInVpn = cfg.prowlarr.enable && cfg.prowlarr.useVpnNamespace;
+  managers = lib.filterAttrs (_: manager: manager.enable) {
+    inherit (cfg) radarr sonarr lidarr;
+  };
+
+  # Web UIs inside the VPN namespace.
+  controlPorts =
+    lib.optionalAttrs cfg.qbittorrent.enable { qbt = cfg.qbittorrent.port; }
+    // lib.optionalAttrs prowlarrInVpn { prowlarr = cfg.prowlarr.port; };
+
+  # Internet access for the managers and Prowlarr: TCP 443 and DNS only.
+  egressEnabled = managers != { } || (cfg.prowlarr.enable && !prowlarrInVpn);
+  egressBridge = {
+    interface = "podman-arr";
+    subnet = "10.89.97.0/24";
+    gateway = "10.89.97.1";
+  };
+
+  # Only the managers use this bridge, to reach the control sockets on its gateway.
+  controlEnabled = managers != { } && controlPorts != { };
+  controlBridge = {
+    interface = "br-arr-ctrl";
+    subnet = "10.89.98.0/29";
+    gateway = "10.89.98.1";
+  };
+
+  managerNetworks = [ "podman-arr" ] ++ lib.optional controlEnabled "podman-arr-ctrl";
+
+  # A Podman prune deletes unused networks, so restore the files before each start.
+  restoreNetworks = "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks ${
+    lib.concatMapStringsSep " " (name: "/etc/static/containers/networks/${name}.json") managerNetworks
+  }";
+
+  mkNetwork =
+    {
+      name,
+      bridge,
+      internal,
+    }:
+    {
+      "containers/networks/${name}.json".source = (pkgs.formats.json { }).generate "${name}.json" {
+        inherit name internal;
+        id = builtins.hashString "sha256" name;
+        driver = "bridge";
+        network_interface = bridge.interface;
+        created = "2026-01-01T00:00:00Z";
+        subnets = [ { inherit (bridge) subnet gateway; } ];
+        ipv6_enabled = false;
+        dns_enabled = !internal;
+        ipam_options.driver = "host-local";
+      };
+    };
 in
 {
   options.homelab.torrentStack = {
@@ -197,12 +252,6 @@ in
             always stays in the VPN namespace.
           '';
         };
-
-        controlSocketPath = lib.mkOption {
-          type = lib.types.str;
-          default = "/run/prowlarr-control/webui.sock";
-          description = "Unix domain socket path bridging Prowlarr when running inside netns/vpn.";
-        };
       };
     };
 
@@ -259,6 +308,31 @@ in
       }
     ];
 
+    homelab = {
+      firewall = {
+        httpsBridges = lib.optional egressEnabled egressBridge;
+        controlBridges = lib.optional controlEnabled (
+          controlBridge // { tcpPorts = lib.attrValues controlPorts; }
+        );
+      };
+      vpnNetns.controlProxy = {
+        ports = controlPorts;
+        listenAddresses = [ "127.0.0.1" ] ++ lib.optional controlEnabled controlBridge.gateway;
+      };
+    };
+
+    environment.etc =
+      lib.optionalAttrs egressEnabled (mkNetwork {
+        name = "podman-arr";
+        bridge = egressBridge;
+        internal = false;
+      })
+      // lib.optionalAttrs controlEnabled (mkNetwork {
+        name = "podman-arr-ctrl";
+        bridge = controlBridge;
+        internal = true;
+      });
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -282,29 +356,25 @@ in
             };
           }
           // lib.optionalAttrs cfg.prowlarr.enable {
-            prowlarr =
-              if cfg.prowlarr.useVpnNamespace then
-                {
-                  inherit (cfg.prowlarr) image environmentFiles;
-                  environment = commonEnv;
-                  volumes = [
-                    "${cfg.configRoot}/prowlarr:/config"
-                    "${resolvConfPath}:/etc/resolv.conf:ro"
-                  ];
-                  extraOptions = [
-                    "--network=ns:${netnsPath}"
-                    "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
-                  ];
-                }
-              else
-                {
-                  inherit (cfg.prowlarr) image environmentFiles;
-                  ports = [ "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}" ];
-                  environment = commonEnv;
-                  volumes = [
-                    "${cfg.configRoot}/prowlarr:/config"
-                  ];
-                };
+            prowlarr = {
+              inherit (cfg.prowlarr) image environmentFiles;
+              environment = commonEnv // {
+                # Overrides the saved setting: private and loopback clients must also sign in.
+                PROWLARR__AUTH__REQUIRED = "Enabled";
+              };
+              volumes = [
+                "${cfg.configRoot}/prowlarr:/config"
+              ]
+              ++ lib.optional prowlarrInVpn "${resolvConfPath}:/etc/resolv.conf:ro";
+              ports = lib.optional (
+                !prowlarrInVpn
+              ) "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}";
+              networks = lib.optional (!prowlarrInVpn) "podman-arr";
+              extraOptions = lib.optionals prowlarrInVpn [
+                "--network=ns:${netnsPath}"
+                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+              ];
+            };
           }
           // mkArrContainer "radarr" cfg.radarr "movies"
           // mkArrContainer "sonarr" cfg.sonarr "tv"
@@ -315,7 +385,15 @@ in
 
     systemd = {
       services =
-        lib.optionalAttrs cfg.qbittorrent.enable {
+        lib.mapAttrs'
+          (
+            name: _:
+            lib.nameValuePair "podman-${name}" {
+              serviceConfig.ExecStartPre = lib.mkBefore [ restoreNetworks ];
+            }
+          )
+          (managers // lib.optionalAttrs (cfg.prowlarr.enable && !prowlarrInVpn) { inherit (cfg) prowlarr; })
+        // lib.optionalAttrs cfg.qbittorrent.enable {
           podman-qbittorrent = {
             bindsTo = [ "wg-netns.service" ];
             requires = [ "wg-netns.service" ];
@@ -328,33 +406,11 @@ in
             requires = [ "wg-netns.service" ];
             after = [ "wg-netns.service" ];
           };
-
-          prowlarr-control-proxy = {
-            description = "Unix socket proxy to Prowlarr WebUI inside netns/${vpnNs}";
-            bindsTo = [ "wg-netns.service" ];
-            requires = [
-              "wg-netns.service"
-              "prowlarr-control-proxy.socket"
-            ];
-            after = [
-              "wg-netns.service"
-              "prowlarr-control-proxy.socket"
-            ];
-            serviceConfig = {
-              NetworkNamespacePath = netnsPath;
-              ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.prowlarr.port}";
-              PrivateTmp = true;
-              NoNewPrivileges = true;
-              ProtectSystem = "strict";
-              ProtectHome = true;
-            };
-          };
         }
         // lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {
           vpn-ip-leak-check = {
             description = "Verify BR-02 VPN namespace isolation and external exit IP";
-            bindsTo = [ "wg-netns.service" ];
-            requires = [ "wg-netns.service" ];
+            # Order only. Requires= starts a stopped VPN, and Requisite= can cancel a VPN stop.
             after = [ "wg-netns.service" ];
             environment = {
               VPN_NAMESPACE = vpnNs;
@@ -367,25 +423,12 @@ in
             };
             serviceConfig = {
               Type = "oneshot";
+              # Skip the check while the VPN is stopped.
+              ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet wg-netns.service";
               ExecStart = "${pkgs.bash}/bin/bash ${../scripts/vpn/check-ip-leak.sh}";
             };
           };
         };
-
-      sockets = lib.optionalAttrs prowlarrInVpn {
-        prowlarr-control-proxy = {
-          description = "Control-plane Unix socket for *arr/admin access to Prowlarr inside netns/${vpnNs}";
-          wantedBy = [ "sockets.target" ];
-          socketConfig = {
-            ListenStream = cfg.prowlarr.controlSocketPath;
-            SocketMode = "0660";
-            SocketUser = "root";
-            SocketGroup = vpnCfg.controlProxy.socketGroup;
-            DirectoryMode = "0750";
-            RemoveOnStop = true;
-          };
-        };
-      };
 
       timers = lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {
         vpn-ip-leak-check = {

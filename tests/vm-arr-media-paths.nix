@@ -45,8 +45,18 @@ let
         };
       };
 
-      virtualisation.oci-containers.containers =
-        lib.genAttrs
+      virtualisation.oci-containers.containers = lib.mkMerge [
+        {
+          prowlarr.cmd = [
+            "httpd"
+            "-f"
+            "-p"
+            "9696"
+            "-h"
+            "/config"
+          ];
+        }
+        (lib.genAttrs
           [
             "radarr"
             "sonarr"
@@ -59,7 +69,9 @@ let
             image = lib.mkForce "localhost/arr-media-path-fixture:test";
             imageFile = fixtureImage;
             pull = "never";
-          });
+          })
+        )
+      ];
 
       systemd.tmpfiles.rules = [
         "d /var/lib/media 0755 root root -"
@@ -75,6 +87,8 @@ let
         "f /var/lib/media/config/private 0644 root root - config"
         "d /var/lib/media/.private 0755 root root -"
         "f /var/lib/media/.private/sample 0644 root root - unrelated"
+        "d /var/lib/torrent-stack/prowlarr 0755 root root -"
+        "f /var/lib/torrent-stack/prowlarr/ping 0644 root root - pong"
         "d /var/lib/torrent-stack/radarr 0750 1000 1000 -"
         "d /var/lib/torrent-stack/sonarr 0750 1000 1000 -"
         "d /var/lib/torrent-stack/lidarr 0750 1000 1000 -"
@@ -93,10 +107,27 @@ pkgs.testers.runNixOSTest {
   testScript =
     { nodes, ... }:
     let
-      inherit (nodes.nas.virtualisation.oci-containers.containers) prowlarr qbittorrent;
+      inherit (nodes.nas.virtualisation.oci-containers) containers;
+      inherit (containers) prowlarr qbittorrent;
     in
     # Default placement: Prowlarr is outside the VPN on loopback, and qBittorrent stays inside.
     assert prowlarr.ports == [ "127.0.0.1:9696:9696" ] && prowlarr.extraOptions == [ ];
+    # Only the managers attach to the control bridge, and they always require a sign-in.
+    assert prowlarr.networks == [ "podman-arr" ] && qbittorrent.networks == [ ];
+    assert pkgs.lib.all
+      (
+        name:
+        containers.${name}.networks == [
+          "podman-arr"
+          "podman-arr-ctrl"
+        ]
+        && containers.${name}.environment."${pkgs.lib.toUpper name}__AUTH__REQUIRED" == "Enabled"
+      )
+      [
+        "radarr"
+        "sonarr"
+        "lidarr"
+      ];
     assert builtins.elem "--network=ns:/run/netns/vpn" qbittorrent.extraOptions;
     assert
       qbittorrent.volumes == [
@@ -109,10 +140,17 @@ pkgs.testers.runNixOSTest {
       nas.wait_for_unit("multi-user.target")
       nas_writable.wait_for_unit("multi-user.target")
 
+      nas.succeed("systemctl start podman-prowlarr")
+      nas.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9696/ping", timeout=60)
+
+      ports = {"radarr": 7878, "sonarr": 8989, "lidarr": 8686}
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
       for service, library in libraries.items():
           with subtest(f"{service} copies read-only staging into its own library"):
               nas.succeed(f"systemctl start podman-{service}")
+              nas.succeed(f"podman exec {service} wget -q -T 5 -O - http://prowlarr:9696/ping | grep -qx pong")
+              nas.succeed(f"podman exec {service} httpd -p {ports[service]} -h /data/{library}")
+              nas.succeed(f"curl -sf --max-time 5 http://127.0.0.1:{ports[service]}/private")
               container = f"podman exec --user 1000:1000 {service}"
               nas.succeed(
                   f"{container} cp /data/downloads/source /data/{library}/imported"
@@ -130,6 +168,12 @@ pkgs.testers.runNixOSTest {
               nas.succeed(f"podman exec {service} mkdir /data/unexpected")
               nas.succeed("test ! -e /var/lib/media/unexpected")
               nas.succeed(f"systemctl stop podman-{service}")
+
+      with subtest("Managers start after a prune removes the unused networks"):
+          nas.succeed("systemctl stop podman-prowlarr")
+          nas.succeed("podman system prune -f")
+          nas.fail("podman network exists podman-arr")
+          nas.succeed("systemctl start podman-radarr")
 
       with subtest("default manager staging stays writable"):
           nas_writable.succeed("systemctl start podman-radarr")
