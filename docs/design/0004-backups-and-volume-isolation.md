@@ -25,11 +25,14 @@ Each service mounts only its own domain path/dataset so containers cannot read o
 1. Run one ordered `backupPrepareCommand`:
    - Stop `immich-server` briefly (~5–30s) while keeping `immich-postgres` running.
    - Run `pg_dump -Fc` (`set -euo pipefail`) to a `.part` file, verify with `pg_restore --list`, and atomically `mv` on exit `0`.
-   - Take the ZFS snapshot and bind-mount snapshots to a fixed staging path (`/run/restic-view/...`) so `restic` `--parent` matching works across runs.
+   - Take the ZFS snapshots and mount them read-only at a fixed staging path (`/run/restic-view/...`) so `restic` `--parent` matching works across runs.
    - Restart `immich-server` in an `EXIT` trap before WAN upload begins.
      The trap also restarts it when the dump, the snapshot, or the mount fails. The backup does not run after such a failure.
 2. Back up the staged snapshot, not the live files:
    - `homelab.backups.prepare.zfsDatasets` selects the datasets. The default is empty, and `restic` then reads the live files, which can be newer than the dump.
+   - Child datasets are not included; list each one after its parent. Two datasets must not have the same staged path (for example `tank/photos` and `other/photos`). An assertion checks the order and the paths.
+   - Mount each snapshot directly with `mount -t zfs`. Do not use a path through `.zfs/snapshot`: ZFS then mounts the snapshot below the live dataset, and a container that starts during a backup can pin it.
+   - Keep `stagingRoot` at mode `0700`, so that only `root` can read the staged copy.
    - The default `homelab.backups.paths` replaces the live path of each staged dataset with its staged path. If you override `paths`, include each staged path. An assertion checks this.
    - Set `PrivateTmp = false` on the `restic` unit when datasets are staged. With `PrivateTmp`, each `systemd` command has its own mount namespace, and `restic` cannot see the snapshot mounts.
    - After the backup, unmount the staging paths and destroy the `@restic-staging` snapshots.
