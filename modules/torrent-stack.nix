@@ -189,8 +189,13 @@ in
       extra = {
         useVpnNamespace = lib.mkOption {
           type = lib.types.bool;
-          default = true;
-          description = "Run Prowlarr inside the BR-02 VPN namespace; set false to test outside VPN on 127.0.0.1.";
+          default = false;
+          description = ''
+            Run Prowlarr inside the BR-02 VPN namespace. By default, Prowlarr
+            runs outside the VPN and publishes on 127.0.0.1, so the internet
+            provider can see which indexer sites it contacts. Torrent traffic
+            always stays in the VPN namespace.
+          '';
         };
 
         controlSocketPath = lib.mkOption {
