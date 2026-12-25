@@ -10,11 +10,11 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0004](0004-backups-and-volume-isolation.md) | Volume isolation, alerting, and offsite backup architecture | Accepted | `BR-04`–`BR-07` |
 | [0005](0005-network-security-verification.md) | Network security verification and hardening | Accepted | `BR-01`, `BR-02` |
 | [0006](0006-agentic-workflow-ci-and-module-architecture.md) | Agentic workflow, CI, and module architecture | Accepted | `BR-01`–`BR-07` |
-| [0007](0007-alerting-and-notifications.md) | Failure alerting and notifications | Proposed | `BR-01`–`BR-07` |
-| [0008](0008-observability-and-logging.md) | Observability, metrics, rotating logs, and admin dashboard | Proposed | `BR-01`–`BR-07` |
-| [0009](0009-immich-photos.md) | Immich multi-user photos, migration, backup, and ML architecture | Proposed | `BR-01`–`BR-07` |
-| [0010](0010-music-spotify-and-ai-curation.md) | Music server, Spotify wishlist importer, and AI curation | Proposed | `BR-01`–`BR-07` |
-| [0011](0011-ebooks-and-audiobooks.md) | Ebooks and audiobooks | Proposed | `BR-01`–`BR-07` |
+| [0007](0007-alerting-and-notifications.md) | Failure alerting and notifications | Accepted | `BR-01`–`BR-07` |
+| [0008](0008-observability-and-logging.md) | Observability, metrics, rotating logs, and admin dashboard | Accepted | `BR-01`–`BR-07` |
+| [0009](0009-immich-photos.md) | Immich multi-user photos, migration, backup, and ML architecture | Accepted | `BR-01`–`BR-07` |
+| [0010](0010-music-spotify-and-ai-curation.md) | Music server, Spotify wishlist importer, and AI curation | Accepted | `BR-01`–`BR-07` |
+| [0011](0011-ebooks-and-audiobooks.md) | Ebooks and audiobooks | Accepted | `BR-01`–`BR-07` |
 | [0012](0012-home-assistant.md) | Home Assistant deployment, LAN/IoT isolation, and backup architecture | Proposed | `BR-01`–`BR-07` |
 | [0013](0013-supply-chain-security.md) | Supply-chain security, pinning, and update policy | Accepted | `BR-01`–`BR-07` |
 | [0014](0014-torrent-control-plane-tcp-bridge.md) | Loopback TCP bridge for torrent and `*arr` control plane | Proposed | `BR-01`–`BR-03` |

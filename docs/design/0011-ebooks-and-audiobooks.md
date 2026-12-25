@@ -1,6 +1,6 @@
 # ADR 0011 — Ebooks and audiobooks
 
-**Status** Proposed. Approval is tracked in `homelab-rw8.9`.
+Status: **Accepted** (`homelab-rw8.9`). Build it after the other apps.
 
 ## Service selection
 

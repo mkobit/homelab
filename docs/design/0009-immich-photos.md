@@ -1,6 +1,6 @@
 # ADR 0009: Immich multi-user photos, migration, backup, and ML architecture
 
-Status: **Proposed** (pending `homelab-4te.1` human approval)
+Status: **Accepted** (`homelab-4te.1`).
 
 ## Context
 
