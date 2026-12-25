@@ -59,6 +59,7 @@ Use a borrowed or existing Google TV device before you buy hardware. A temporary
 3. Restart the TV, and also let it sleep for one night. Jellyfin must open with no action in the Tailscale app.
 4. Cast from YouTube to the same device while Tailscale is on.
 5. If you want a Google TV kids profile, check that it can run Jellyfin with Tailscale on. Google documents [allowed apps and a kids lock](https://support.google.com/googletv/answer/10070481?hl=en), but this repository has no confirmation for these apps.
+6. Sign in with an adult account, and then go back to the home TV account. Restart the TV. Make sure that the TV opens the home TV account, that a child cannot open the adult account without its password, and that search does not show titles from the main libraries.
 
 If test 1, 2, or 3 fails, use the LAN backup. Its Android TV app path [permits cleartext traffic](https://github.com/jellyfin/jellyfin-androidtv/blob/v0.20.3/app/src/main/AndroidManifest.xml) in v0.20.3.
 
@@ -71,14 +72,15 @@ Nix does not configure Jellyfin accounts. An administrator does these steps in t
 | Account | Use | Settings |
 | :--- | :--- | :--- |
 | Administrator | Dashboard only, and only at the Tailscale HTTPS URL | Long, random, unique password. Hide it from login screens. Do not sign in on a TV. |
-| Home TV | Shared, signed in on the TV | Long, random, unique password, typed one time. Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
+| Adult, one for each | All libraries, on personal devices and on the home TV | Not an administrator. Long, unique password. Own watch history. |
+| Home TV (kid-safe) | Shared. Opens by default on the TV. | Long, random, unique password, typed one time. Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
 | Travel TV | The [travel TV runbook](../travel-tv-runbook.md) | Separate account with remote connections on and a bitrate limit. |
 
 1. Set `homelab.jellyfin.tailscaleSidecar.enable = false` (the default is `true`) and keep `lanAccess.enable = false` until the setup is complete. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. Through an SSH tunnel to `127.0.0.1:8096`, complete the wizard, the accounts, and step 6. SSH port forwarding through Tailscale is not tested in this tailnet, so test it during bring-up. Then enable the sidecar. Set both options to `false` again before you restore or reset the Jellyfin configuration.
-2. For the home TV account, give access only to child-appropriate libraries. Keep other titles in a different library.
-3. Set the maximum parental rating, and block items with no rating or an unrecognized rating. The owner selects the rating. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
+2. Give the home TV account access only to the kids libraries. The adults select what goes there: a title is visible to this account only after an adult puts it in a kids library. All other titles go to the main libraries, which only the adults see. Use separate folders for the kids libraries, and add them to `homelab.jellyfin.librarySubdirs`. A child can later get a personal account with the same libraries and limits.
+3. As a second check on the home TV account, set a maximum parental rating. The adults select the rating. Do not block items with no rating if this hides titles that an adult put in a kids library. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
 4. Do not use the failed sign-in limit as a control. In the review test of the pinned version (10.11.11) with a limit of 3, the log showed `Disabling user`, but the correct password still worked, also after a restart.
-5. Keep automatic sign-in on in the TV app, so that the TV opens the library without a password. Adults use a separate account on their own devices.
+5. Set the TV app to open the home TV account automatically, without a password. An adult can change to a personal account on the TV through the Tailscale path, but the app must ask for the password each time. If device test 6 shows that it does not, adults do not sign in on the TV.
 6. In **Networking > Known proxies**, add the address that Jellyfin sees for Tailscale Serve. This is expected to be the Podman bridge gateway. Set **Local networks** to the LAN range and the container bridge range, and do not include the Tailscale ranges `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. Save the settings, and then restart Jellyfin.
 
 Step 6 makes the remote connection setting and the internet bitrate limit work for Tailscale clients. Without a known proxy, Jellyfin [ignores forwarded addresses](https://jellyfin.org/docs/general/post-install/networking/reverse-proxy/), and a Tailscale client looks local. In the review test, an account with remote connections off got HTTP 403 from tailnet addresses only after the known proxy was set and Jellyfin was restarted.
