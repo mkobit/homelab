@@ -91,7 +91,9 @@ Disable Immich's built-in internal database dump cron (`DB_BACKUP` disabled) so 
 ### Offsite `restic` exclusions (`BR-05`, `BR-06`)
 
 Ownership of `homelab.backups.paths` and `exclude` stays in [modules/backups.nix](../../modules/backups.nix) (never override list defaults from `modules/immich.nix`).
-Add live Immich database and cache paths (`/var/lib/immich/postgres`, `/var/lib/immich/valkey`, `/var/lib/immich/ml-cache`, `/var/lib/immich/thumbs`, `/var/lib/immich/encoded-video`, and `**/upload/backups`) to `forbiddenRoots` and `exclude` in [modules/backups.nix](../../modules/backups.nix).
+Add live Immich database and cache paths (`/var/lib/immich/postgres`, `/var/lib/immich/valkey`, `/var/lib/immich/ml-cache`, `/var/lib/immich/thumbs`, `/var/lib/immich/encoded-video`, and `upload/backups` below `${uploadLocation}`) to `forbiddenRoots` and `exclude` in [modules/backups.nix](../../modules/backups.nix).
+Anchor each `exclude` pattern to its live and staged path, because a `**` pattern can also skip a personal folder with the same name.
+The defaults already exclude `thumbs` and `encoded-video` directly below the live and staged `photos` path. If `${uploadLocation}` changes, change these patterns too.
 Create `.nobackup` sentinel files via `systemd.tmpfiles.rules` in `thumbs/`, `encoded-video/`, `postgres/`, `valkey/`, `ml-cache/`, and `upload/backups/` (never in `${uploadLocation}` root).
 
 ### Secret custody (`BR-03`)

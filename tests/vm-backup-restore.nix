@@ -4,6 +4,7 @@
   sopsModule,
   secretsModule ? ../modules/secrets.nix,
   backupsModule ? ../modules/backups.nix,
+  storageModule ? ../hosts/nas/storage.nix,
 }:
 
 let
@@ -123,7 +124,59 @@ pkgs.testers.runNixOSTest {
       ];
     };
 
+  # No staging: restic reads the live files of a pool with a different mount point.
+  nodes.nas_live =
+    { pkgs, ... }:
+    {
+      imports = [
+        storageModule
+        backupsModule
+      ];
+
+      homelab = {
+        # A parent folder with the name "media" must not exclude the full pool.
+        storage.dataPoolMountpoint = "/srv/media/pool";
+        backups = {
+          repository = "/var/lib/restic-repo";
+          repositoryFile = null;
+          passwordFile = "/run/restic-password";
+          environmentFile = null;
+          initialize = true;
+          # Include the full pool, to prove that the excludes keep replaceable media out (BR-05).
+          paths = [ "/srv/media/pool" ];
+          prepare.postgresql = false;
+        };
+      };
+
+      environment.systemPackages = [ pkgs.restic ];
+    };
+
   testScript = ''
+    # Personal folders with the name of a replaceable media folder or of an application cache.
+    personal_files = [
+        "photos/trip/movies/birthday.mp4",
+        "photos/trip/thumbs/drawing.jpg",
+        "photos/trip/encoded-video/birthday.mp4",
+        "music/tv/theme.flac",
+        "music/navidrome/cache/song.flac",
+        "documents/media/letter.pdf",
+        "documents/downloads/form.pdf",
+        "documents/subtitles/script.txt",
+        "documents/thumbs/scan.pdf",
+        "documents/encoded-video/notes.txt",
+    ]
+    replaceable_files = [
+        "photos/thumbs/user/thumb.webp",
+        "photos/encoded-video/user/clip.mp4",
+        "media/movies/movie.mkv",
+        "media/tv/episode.mkv",
+        "media/downloads/file.iso",
+    ]
+
+    def add_files(machine, root):
+        for name in personal_files + replaceable_files:
+            machine.succeed(f"install -D /dev/null {root}/{name}")
+
     start_all()
     nas.wait_for_unit("multi-user.target")
     nas.wait_for_unit("postgresql.service")
@@ -154,6 +207,8 @@ pkgs.testers.runNixOSTest {
         nas.succeed("printf 'skip-nobackup\n' > /tank/music/temp-cache/skip.mp3")
         nas.succeed("printf 'replaceable-movie\n' > /tank/media/movies/big-movie.mkv")
 
+        add_files(nas, "/tank")
+
     with subtest("ADR 0004: backup runs atomic pg_dump, restarts app service, and omits pruneOpts"):
         nas.succeed("systemctl start restic-backups-offsite.service")
         nas.succeed("systemctl is-active immich-server.service")
@@ -183,6 +238,25 @@ pkgs.testers.runNixOSTest {
             "big-movie.mkv",
         ):
             assert excluded not in snapshot_files, f"Unexpected excluded file {excluded} in snapshot"
+
+    with subtest("BR-05: excludes apply only to replaceable media and caches, in staged and live backups"):
+        nas_live.wait_for_unit("multi-user.target")
+        nas_live.succeed("echo test-only > /run/restic-password")
+        add_files(nas_live, "/srv/media/pool")
+        nas_live.succeed("systemctl start restic-backups-offsite.service")
+        live_files = nas_live.succeed(
+            "RESTIC_REPOSITORY=/var/lib/restic-repo RESTIC_PASSWORD_FILE=/run/restic-password restic ls latest"
+        )
+        skipped = []
+        unexpected = []
+        for root, files in (
+            ("/run/restic-view", snapshot_files.splitlines()),
+            ("/srv/media/pool", live_files.splitlines()),
+        ):
+            skipped += [f"{root}/{name}" for name in personal_files if f"{root}/{name}" not in files]
+            unexpected += [f"{root}/{name}" for name in replaceable_files if f"{root}/{name}" in files]
+        assert not skipped, f"The backup skipped personal files: {skipped}"
+        assert not unexpected, f"The backup contains replaceable files: {unexpected}"
 
     with subtest("ADR 0004: backup reads the ZFS snapshot from before the service restart"):
         nas.succeed("test -e /tank/photos/written-after-restart")
