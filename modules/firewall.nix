@@ -22,7 +22,8 @@ let
     blocks:
     lib.concatStringsSep "\n\n" (map (lib.removeSuffix "\n") (lib.filter (block: block != "") blocks));
 
-  privateIpv4Cidrs = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8";
+  # Private and special-purpose ranges. The entries must not overlap.
+  privateIpv4Cidrs = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3";
   privateIpv6Cidrs = "fc00::/7, fe80::/10, ::1/128";
 
   lanMatch = formatNftStringSet cfg.lanInterfaces;

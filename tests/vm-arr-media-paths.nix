@@ -112,7 +112,7 @@ pkgs.testers.runNixOSTest {
     in
     # Default placement: Prowlarr is outside the VPN on loopback, and qBittorrent stays inside.
     assert prowlarr.ports == [ "127.0.0.1:9696:9696" ] && prowlarr.extraOptions == [ ];
-    # Only the managers attach to the control bridge.
+    # Only the managers attach to the control bridge, and they always require a sign-in.
     assert prowlarr.networks == [ "podman-arr" ] && qbittorrent.networks == [ ];
     assert pkgs.lib.all
       (
@@ -121,6 +121,7 @@ pkgs.testers.runNixOSTest {
           "podman-arr"
           "podman-arr-ctrl"
         ]
+        && containers.${name}.environment."${pkgs.lib.toUpper name}__AUTH__REQUIRED" == "Enabled"
       )
       [
         "radarr"

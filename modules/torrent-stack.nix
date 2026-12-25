@@ -94,7 +94,10 @@ let
       ${name} = {
         inherit (svcCfg) image environmentFiles;
         ports = [ "127.0.0.1:${toString svcCfg.port}:${toString svcCfg.port}" ];
-        environment = commonEnv;
+        environment =
+          commonEnv
+          # Overrides the saved setting: private and loopback clients must also sign in.
+          // lib.optionalAttrs (managers ? ${name}) { "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled"; };
         networks = lib.optionals (managers ? ${name}) managerNetworks;
         volumes = [
           "${cfg.configRoot}/${name}:/config"
@@ -407,8 +410,7 @@ in
         // lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {
           vpn-ip-leak-check = {
             description = "Verify BR-02 VPN namespace isolation and external exit IP";
-            # Requisite, not Requires: the timer must not start a stopped VPN.
-            requisite = [ "wg-netns.service" ];
+            # Order only. Requires= starts a stopped VPN, and Requisite= can cancel a VPN stop.
             after = [ "wg-netns.service" ];
             environment = {
               VPN_NAMESPACE = vpnNs;
@@ -421,6 +423,8 @@ in
             };
             serviceConfig = {
               Type = "oneshot";
+              # Skip the check while the VPN is stopped.
+              ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet wg-netns.service";
               ExecStart = "${pkgs.bash}/bin/bash ${../scripts/vpn/check-ip-leak.sh}";
             };
           };

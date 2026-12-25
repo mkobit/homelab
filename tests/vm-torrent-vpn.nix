@@ -324,7 +324,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Manager egress is limited to TCP 443 on public addresses"):
         public_ip = "198.51.100.10"
-        private_ips = [peer_wan_ip, "100.64.0.10", "169.254.10.10"]
+        private_ips = [peer_wan_ip, "100.64.0.10", "169.254.10.10", "192.0.0.10", "198.18.0.10"]
         serve(vpn_peer, "https", 443)
         serve(vpn_peer, "other", 8443)
         for address in [public_ip, *private_ips[1:]]:
@@ -367,7 +367,9 @@ pkgs.testers.runNixOSTest {
         nas.wait_until_fails("systemctl is-active --quiet held-stream.service", timeout=10)
         nas.fail(connect("127.0.0.1", 8080))
         nas.fail(connect("10.89.98.1", 8080, radarr))
-        nas.fail("systemctl start vpn-ip-leak-check.service")
+        # The leak check is skipped, and it does not start the VPN.
+        nas.succeed("systemctl start vpn-ip-leak-check.service")
+        nas.wait_until_succeeds("journalctl -u vpn-ip-leak-check | grep -q \"Skipped due to 'exec-condition'\"", timeout=30)
         nas.fail("systemctl is-active --quiet wg-netns.service")
 
         nas.succeed(connect(public_ip, 443))

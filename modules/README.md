@@ -40,7 +40,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Prowlarr runs outside the VPN by default and publishes on loopback port 9696. Set `prowlarr.useVpnNamespace` to run it in the VPN namespace. [modules/torrent-stack.nix:useVpnNamespace]
 - Only Radarr, Sonarr, and Lidarr attach to the control bridge. Prowlarr must stay off it. [modules/torrent-stack.nix:controlBridge]
 - Containers on an `httpsBridges` bridge can reach only the gateway DNS server and TCP 443 on public IPv4 addresses. Traffic of a `controlBridges` bridge is never routed. [modules/firewall.nix:httpsBridgeForwardRules] [modules/firewall.nix:controlBridgeForwardRules]
-- Prowlarr always requires a sign-in, also for local addresses, after you set the sign-in method. [modules/torrent-stack.nix:PROWLARR__AUTH__REQUIRED]
+- Prowlarr, Radarr, Sonarr, and Lidarr always require a sign-in, also for local addresses, after you set the sign-in method. [modules/torrent-stack.nix:__AUTH__REQUIRED]
 - `homelab-fw` allows Tailscale ingress only on TCP 22 and 443 and ICMP. [modules/firewall.nix:tailscaleInputRules]
 - UDP 41641 is open on all interfaces while `lanInterfaces` is empty and `wanInterfaces` is empty. [modules/firewall.nix:lanUdp41641Rule]
 - Forwarded traffic from a VPN bridge is dropped, except UDP to the set VPN endpoints. [modules/firewall.nix:vpnEndpointForwardRules] [modules/firewall.nix:vpnBridgeInterfaces]
