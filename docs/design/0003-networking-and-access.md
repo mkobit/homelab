@@ -35,7 +35,7 @@ Turn on `homelab.jellyfin.lanAccess` only if the Tailscale app does not work wel
 
 - Give the NAS a static address or a DHCP reservation. Do not add a router port, and keep UPnP port mappings for the NAS off (`BR-01`).
 - Start with only the TV address (`/32`) as the source range. This is not authentication, because a different LAN device can take the TV address.
-- Use only the restricted home TV account. A device on the home network can capture HTTP passwords and session tokens. Before you turn on LAN access, set a new password for this account and turn off its remote connections. Then a captured password does not work through Tailscale.
+- Use only the restricted home TV account. A device on the home network can capture HTTP passwords and session tokens. Before you turn on LAN access, complete step 6 in [Jellyfin accounts](#jellyfin-accounts), set a new password for this account, and turn off its remote connections. Confirm that the account cannot sign in through Tailscale. When you turn LAN access off, set a new password before you turn remote connections on again.
 - The LAN path also accepts administrator credentials. The administrator password is the only barrier.
 - Type the server address on the TV one time, because automatic discovery (UDP 7359) stays closed.
 
@@ -44,7 +44,7 @@ Turn on `homelab.jellyfin.lanAccess` only if the Tailscale app does not work wel
 ### Tailscale on the TV
 
 - **App**: Tailscale supports [Android TV with Android 8.0 or later](https://tailscale.com/docs/install/android). Google TV devices run the Android TV operating system, but the Tailscale page does not name Google TV.
-- **Identity**: Use `tag:travel-tv` for the home TV also. The present [tailnet policy](../../config/tailscale/policy.hujson) gives this tag only HTTPS to `tag:media` and an optional exit node, so no policy change is necessary. Keep the exit node off at home. Each TV is a separate device in the tailnet, so you can remove one TV and keep the other. Do not sign in with a personal account, because the TV would get the access of that person.
+- **Identity**: Use `tag:travel-tv` for the home TV also. The present [tailnet policy](../../config/tailscale/policy.hujson) gives this tag only HTTPS to `tag:media` and an optional exit node, so no policy change is necessary. Keep the exit node off at home. Each TV is a separate device in the tailnet, so you can remove one TV and keep the other. To revoke one TV, remove the device and do not edit the tag grant, because the grant applies to both TVs. Do not sign in with a personal account, because the TV would get the access of that person.
 - **Enrollment**: Use a one-off, pre-tagged auth key, as in the [travel TV runbook](../travel-tv-runbook.md#enroll-the-travel-tv-with-a-pre-tagged-auth-key). A tagged device has [key expiry disabled by default](https://tailscale.com/docs/features/access-control/key-expiry). If you sign in first and add the tag later, the [expiry does not change](https://tailscale.com/docs/features/tags), and the usual limit is 180 days. Make sure that the admin console shows expiry as disabled.
 - **Start after a reboot**: Turn on Android always-on VPN for Tailscale. Tailscale [describes this setting for Android TV](https://tailscale.com/blog/exit-node-parents-streaming-support), but some Google TV devices possibly do not show it. Keep "Block connections without VPN" off, so that other apps work when Tailscale is down.
 - **One VPN**: Android runs [one VPN app at a time](https://developer.android.com/develop/connectivity/vpn). A different VPN app on the TV stops Tailscale.
@@ -71,7 +71,7 @@ Nix does not configure Jellyfin accounts. An administrator does these steps in t
 | Account | Use | Settings |
 | :--- | :--- | :--- |
 | Administrator | Dashboard only, and only at the Tailscale HTTPS URL | Long, random, unique password. Hide it from login screens. Do not sign in on a TV. |
-| Home TV | Shared, signed in on the TV | Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
+| Home TV | Shared, signed in on the TV | Long, random, unique password, typed one time. Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
 | Travel TV | The [travel TV runbook](../travel-tv-runbook.md) | Separate account with remote connections on and a bitrate limit. |
 
 1. Set `homelab.jellyfin.tailscaleSidecar.enable = false` (the default is `true`) and keep `lanAccess.enable = false` until the setup is complete. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. Through an SSH tunnel to `127.0.0.1:8096`, complete the wizard, the accounts, and step 6. SSH port forwarding through Tailscale is not tested in this tailnet, so test it during bring-up. Then enable the sidecar. Set both options to `false` again before you restore or reset the Jellyfin configuration.
