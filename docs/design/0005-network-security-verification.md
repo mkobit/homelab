@@ -398,7 +398,7 @@ One related `input` rule changes for all services. The rule that drops loopback 
 Residual risks:
 
 - A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. The path also accepts administrator credentials. Administration through Tailscale is a convention, so the administrator password is the only barrier. The failed sign-in limit does not work on the pinned Jellyfin version.
-- On an instance that is not set up, the first-run wizard accepts requests without authentication. Keep LAN access off during setup, a configuration restore, and a reset. ADR 0003 gives the sequence.
+- On an instance that is not set up, the first-run wizard accepts requests without authentication. Keep LAN access and the Tailscale sidecar off during setup, a configuration restore, and a reset. ADR 0003 gives the sequence.
 - A LAN device can take the TV address, so a `/32` source range decreases exposure but does not authenticate the TV.
 - Jellyfin logs do not show the address of a LAN client. If the Podman gateway is a known proxy, a LAN client can also send a false `X-Forwarded-For` value. Do not use an address in the Jellyfin log as evidence, and do not use Jellyfin address rules to protect the administrator account.
 
