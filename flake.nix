@@ -56,6 +56,7 @@
         firewall = ./modules/firewall.nix;
         jellyfin = ./modules/jellyfin.nix;
         nas-production = ./hosts/nas/production.nix;
+        navidrome = ./modules/navidrome.nix;
         oci-policy = ./modules/oci-policy.nix;
         tailscale = ./modules/tailscale.nix;
         tailscale-sidecar = ./modules/tailscale-sidecar.nix;
@@ -252,6 +253,14 @@
           backupsModule = ./modules/backups.nix;
           jellyfinModule = ./modules/jellyfin.nix;
           bazarrModule = ./modules/bazarr.nix;
+        };
+
+        vm-navidrome = import ./tests/vm-navidrome.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          backupsModule = ./modules/backups.nix;
+          navidromeModule = ./modules/navidrome.nix;
         };
       };
     };

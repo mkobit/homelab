@@ -16,7 +16,7 @@ This directory holds the shared grammar and catalog access for OCI image referen
 
 - Each catalog entry must be pinned. [flake.nix:oci-image-policy]
 - The policy script has its own copy of this grammar. Change both together. [scripts/ci/check-policy-invariants.sh:check_images_catalog]
-- Service modules take their default images from `catalog`. [modules/bazarr.nix:ociImage.catalog.bazarr] [modules/jellyfin.nix:ociImage.catalog.jellyfin] [modules/torrent-stack.nix:ociImage.catalog.qbittorrent]
+- Service modules take their default images from `catalog`. [modules/bazarr.nix:ociImage.catalog.bazarr] [modules/jellyfin.nix:ociImage.catalog.jellyfin] [modules/navidrome.nix:ociImage.catalog.navidrome] [modules/torrent-stack.nix:ociImage.catalog.qbittorrent]
 
 ## Side effects
 

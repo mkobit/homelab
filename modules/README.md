@@ -12,6 +12,7 @@ Each file is one NixOS module. [The NAS host](../hosts/nas/README.md) imports mo
 | Bazarr | `homelab.bazarr.*`, loopback port 6767 | [modules/bazarr.nix:options.homelab.bazarr] |
 | Firewall | `homelab.firewall.*`, `nftables` table `homelab-fw` | [modules/firewall.nix:options.homelab.firewall] [modules/firewall.nix:homelab-fw] |
 | Jellyfin | `homelab.jellyfin.*`, loopback port 8096, optional LAN access | [modules/jellyfin.nix:options.homelab.jellyfin] |
+| Navidrome | `homelab.navidrome.*`, loopback port 4533 | [modules/navidrome.nix:options.homelab.navidrome] |
 | OCI policy | Assertions on all OCI containers, no options | [modules/oci-policy.nix:ociImage.isPinned] |
 | Secrets | `homelab.secrets.*` for `sops-nix`, on by default | [modules/secrets.nix:options.homelab.secrets] |
 | ZFS storage | `sanoid` snapshots and conditional `disko` layout | [modules/storage-zfs.nix:services.sanoid] [modules/storage-zfs.nix:disko.devices] |
@@ -34,6 +35,8 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Do not enable both `homelab.bazarr` and `homelab.torrentStack.bazarr`. [modules/bazarr.nix:torrentStack.bazarr]
 - Jellyfin state directories must not overlap the media root, and AV1 decode must stay off with VA-API. [modules/jellyfin.nix:pathsOverlap] [modules/jellyfin.nix:enableAv1Decode]
 - Libraries are read-only in Jellyfin. [modules/jellyfin.nix:librarySubdirs]
+- Navidrome has a fixed `127.0.0.1` binding, a read-only music mount, no capabilities, and the fixed sidecar tag `tag:music`. [modules/navidrome.nix:containers.navidrome] [modules/navidrome.nix:tag:music]
+- A host without Immich must set `homelab.backups.prepare.postgresql = false`, or the prepare step fails. [modules/backups.nix:postgresql]
 - Backup jobs must have no `pruneOpts`, must not list replaceable media roots, must include the staged path of each dataset in `zfsDatasets`, must list each parent dataset before its children with no duplicate staged path, and must set exactly one of `repository` or `repositoryFile`. [modules/backups.nix:pruneOpts] [modules/backups.nix:forbiddenRoots] [modules/backups.nix:stagedDatasets] [modules/backups.nix:stagedPathsAreVisible] [modules/backups.nix:repositoryFile]
 - The VPN namespace needs a config file, addresses, and DNS servers other than `127.0.0.53`. [modules/vpn-netns.nix:assertions]
 - qBittorrent and VPN-mode Prowlarr need `homelab.vpnNetns.enable`. [modules/torrent-stack.nix:vpnNeeded]
@@ -55,9 +58,10 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Sidecars: each one runs a userspace `tailscaled`, keeps state under `/var/lib`, and can run `tailscale up` and `tailscale serve`. [modules/tailscale-sidecar.nix:mkServeScript]
 - Sidecars: if a node is not authenticated, the serve unit skips `tailscale serve` and exits successfully. [modules/tailscale-sidecar.nix:BackendState]
 - Backups: the prepare command stops the application service, dumps the database, makes the snapshots of `zfsDatasets`, and starts the service again. The service also starts again if a step fails. [modules/backups.nix:backupPrepareCommand]
+- Backups: the prepare command first dumps each database in `sqliteBackups` and checks its integrity. A failed check stops the backup. A missing database gives a warning. New dumps are readable only by root. [modules/backups.nix:sqliteDump]
 - Backups with `zfsDatasets`: read-only mounts of the snapshots go under `stagingRoot` (mode `0700`), and the default `paths` use them instead of the live files. The unit runs without `PrivateTmp` so that `restic` can see the mounts. The cleanup command removes the mounts and snapshots. [modules/backups.nix:stagedPath] [modules/backups.nix:PrivateTmp] [modules/backups.nix:cleanupScript]
 - ZFS storage: when device options are set, `disko` definitions describe the disk partitions and the pool. [modules/storage-zfs.nix:disko.devices]
-- Bazarr and Jellyfin create state directories. Bazarr also writes a `.nobackup` marker. [modules/bazarr.nix:.nobackup] [modules/jellyfin.nix:stateDirectoryRule]
+- Bazarr, Jellyfin, and Navidrome create state directories. Bazarr also writes a `.nobackup` marker. [modules/bazarr.nix:.nobackup] [modules/jellyfin.nix:stateDirectoryRule] [modules/navidrome.nix:tmpfiles.rules]
 - The OCI policy empties the short-name registry search list and turns off short-name aliases. [modules/oci-policy.nix:unqualified-search-registries] [modules/oci-policy.nix:shortnames]
 
 ## Verification

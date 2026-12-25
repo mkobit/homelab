@@ -7,6 +7,7 @@
     ../../modules/backups.nix
     ../../modules/bazarr.nix
     ../../modules/jellyfin.nix
+    ../../modules/navidrome.nix
     ../../modules/oci-policy.nix
     ../../modules/secrets.nix
     ../../modules/storage-zfs.nix
