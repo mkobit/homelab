@@ -14,6 +14,18 @@ let
     else
       "/${config.homelab.storage.dataPoolName or "tank"}";
 
+  dataPoolName = config.homelab.storage.dataPoolName or "tank";
+
+  stagedDatasets = lib.optionals cfg.prepare.enable cfg.prepare.zfsDatasets;
+
+  # Mount target of a dataset snapshot: <stagingRoot>/<dataset name without the pool>.
+  stagedPath =
+    dataset:
+    let
+      poolPrefix = "${lib.head (lib.splitString "/" dataset)}/";
+    in
+    "${cfg.prepare.stagingRoot}/${lib.removePrefix poolPrefix dataset}";
+
   forbiddenRoots = [
     "/media"
     "/movies"
@@ -22,6 +34,15 @@ let
     "/subtitles"
     "/bazarr"
   ];
+
+  # A later mount must not cover an earlier one: no duplicate paths, and no child before its parent.
+  stagedPathsAreVisible =
+    paths:
+    paths == [ ]
+    || (
+      lib.all (later: !(lib.hasPrefix "${later}/" "${lib.head paths}/")) (lib.tail paths)
+      && stagedPathsAreVisible (lib.tail paths)
+    );
 
   isForbiddenPath =
     path:
@@ -36,41 +57,7 @@ let
     else
       pkgs.postgresql;
 
-  prepareScript = pkgs.writeShellApplication {
-    name = "homelab-restic-prepare";
-    runtimeInputs = [
-      pkgs.coreutils
-      postgresPkg
-      pkgs.systemd
-      pkgs.util-linux
-    ]
-    ++ lib.optional (cfg.prepare.zfsDatasets != [ ]) pkgs.zfs;
-    text = ''
-      export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
-      export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
-      export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
-      export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
-
-      ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh}
-    ''
-    + lib.optionalString (cfg.prepare.zfsDatasets != [ ]) ''
-      staging_root=${lib.escapeShellArg cfg.prepare.stagingRoot}
-      mkdir -p "$staging_root"
-      ${lib.concatMapStringsSep "\n" (dataset: ''
-        dataset=${lib.escapeShellArg dataset}
-        snap_name="''${dataset}@restic-staging"
-        rel_path="''${dataset#*/}"
-        mount_target="''${staging_root}/''${rel_path}"
-        mountpoint_dir="$(zfs get -H -o value mountpoint "$dataset")"
-        zfs destroy "$snap_name" 2>/dev/null || true
-        zfs snapshot "$snap_name"
-        mkdir -p "$mount_target"
-        umount "$mount_target" 2>/dev/null || true
-        mount --bind -o ro "''${mountpoint_dir}/.zfs/snapshot/restic-staging" "$mount_target"
-      '') cfg.prepare.zfsDatasets}
-    '';
-  };
-
+  # Remove in reverse order, because a child snapshot is mounted below its parent.
   cleanupScript = pkgs.writeShellApplication {
     name = "homelab-restic-cleanup";
     runtimeInputs = [
@@ -78,16 +65,53 @@ let
       pkgs.util-linux
       pkgs.zfs
     ];
+    text = lib.concatMapStringsSep "\n" (dataset: ''
+      umount ${lib.escapeShellArg (stagedPath dataset)} 2>/dev/null || true
+      zfs destroy ${lib.escapeShellArg "${dataset}@restic-staging"} 2>/dev/null || true
+    '') (lib.reverseList stagedDatasets);
+  };
+
+  # Mount each snapshot directly. A path through <dataset>/.zfs/snapshot would automount the
+  # snapshot below the live dataset, where a container that starts can copy and pin the mount.
+  stageScript = pkgs.writeShellApplication {
+    name = "homelab-restic-stage";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.util-linux
+      pkgs.zfs
+    ];
     text = ''
-      staging_root=${lib.escapeShellArg cfg.prepare.stagingRoot}
-      ${lib.concatMapStringsSep "\n" (dataset: ''
-        dataset=${lib.escapeShellArg dataset}
-        snap_name="''${dataset}@restic-staging"
-        rel_path="''${dataset#*/}"
-        mount_target="''${staging_root}/''${rel_path}"
-        umount "$mount_target" 2>/dev/null || true
-        zfs destroy "$snap_name" 2>/dev/null || true
-      '') cfg.prepare.zfsDatasets}
+      # Remove the mounts and snapshots of an interrupted run.
+      ${lib.getExe cleanupScript}
+      # Set the mode also when the directory exists, so only root can read the staged data.
+      install -d -m 0700 ${lib.escapeShellArg cfg.prepare.stagingRoot}
+    ''
+    + lib.concatMapStringsSep "\n" (dataset: ''
+      snap_name=${lib.escapeShellArg "${dataset}@restic-staging"}
+      mount_target=${lib.escapeShellArg (stagedPath dataset)}
+      zfs snapshot "$snap_name"
+      mkdir -p "$mount_target"
+      mount -t zfs -o ro "$snap_name" "$mount_target"
+    '') stagedDatasets;
+  };
+
+  prepareScript = pkgs.writeShellApplication {
+    name = "homelab-restic-prepare";
+    runtimeInputs = [
+      pkgs.coreutils
+      postgresPkg
+      pkgs.systemd
+    ];
+    # restic-prepare.sh runs its arguments after the dump and before it restarts the service.
+    text = ''
+      export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
+      export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
+      export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
+      export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
+
+      ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${
+        lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript)
+      }
     '';
   };
 in
@@ -137,13 +161,18 @@ in
 
     paths = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [
-        "${defaultDataRoot}/photos"
-        "${defaultDataRoot}/music"
-        "${defaultDataRoot}/documents"
-        cfg.prepare.dumpDir
-      ];
-      description = "Irreplaceable data paths to back up offsite (BR-05).";
+      default =
+        map (name: "${defaultDataRoot}/${name}") (
+          lib.filter (name: !(lib.elem "${dataPoolName}/${name}" stagedDatasets)) [
+            "photos"
+            "music"
+            "documents"
+          ]
+        )
+        ++ map stagedPath stagedDatasets
+        ++ [ cfg.prepare.dumpDir ];
+      defaultText = lib.literalMD "photos, music, and documents, then `prepare.dumpDir`; a dataset in `prepare.zfsDatasets` uses its path below `prepare.stagingRoot`";
+      description = "Irreplaceable data paths to back up offsite (BR-05). An override must include the staged path of each dataset in prepare.zfsDatasets.";
     };
 
     exclude = lib.mkOption {
@@ -221,13 +250,13 @@ in
       zfsDatasets = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
-        description = "Optional ZFS datasets to snapshot and bind-mount read-only under stagingRoot.";
+        description = "Optional ZFS datasets to snapshot while appService is stopped and to mount read-only under stagingRoot, without the pool name. Child datasets are not included; list each one after its parent.";
       };
 
       stagingRoot = lib.mkOption {
         type = lib.types.str;
         default = "/run/restic-view";
-        description = "Base directory for read-only ZFS snapshot bind mounts.";
+        description = "Dedicated base directory for read-only ZFS snapshot mounts. The prepare command sets its mode to 0700.";
       };
     };
   };
@@ -248,9 +277,15 @@ in
       environmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
       backupPrepareCommand = lib.mkIf cfg.prepare.enable "${prepareScript}/bin/homelab-restic-prepare";
       backupCleanupCommand = lib.mkIf (
-        cfg.prepare.enable && cfg.prepare.zfsDatasets != [ ]
+        stagedDatasets != [ ]
       ) "${cleanupScript}/bin/homelab-restic-cleanup";
     };
+
+    # The upstream unit sets PrivateTmp, which gives each Exec command its own mount namespace.
+    # restic would then see empty directories instead of the snapshot mounts.
+    systemd.services."restic-backups-${cfg.backupName}".serviceConfig.PrivateTmp = lib.mkIf (
+      stagedDatasets != [ ]
+    ) (lib.mkForce false);
 
     assertions = [
       {
@@ -260,6 +295,19 @@ in
       {
         assertion = !(builtins.any isForbiddenPath cfg.paths);
         message = "homelab.backups.paths must not include replaceable media or download roots (/media, /movies, /tv, /downloads, /subtitles, /bazarr) (BR-05)";
+      }
+      {
+        assertion = lib.all (
+          dataset:
+          builtins.any (
+            path: lib.hasPrefix "${lib.removeSuffix "/" path}/" "${stagedPath dataset}/"
+          ) cfg.paths
+        ) stagedDatasets;
+        message = "homelab.backups.paths must include the staged path (stagingRoot and the dataset name without the pool) of each dataset in prepare.zfsDatasets (ADR 0004)";
+      }
+      {
+        assertion = stagedPathsAreVisible (map stagedPath stagedDatasets);
+        message = "homelab.backups.prepare.zfsDatasets must not give two datasets the same staged path, and must list each parent dataset before its children (ADR 0004)";
       }
       {
         assertion = (cfg.repository != null) != (cfg.repositoryFile != null);

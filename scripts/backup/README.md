@@ -7,6 +7,7 @@
 ## Interface
 
 - `restic-prepare.sh` reads `APP_SERVICE`, `DB_NAME`, `DUMP_DIR`, and `DUMP_FILE`. [scripts/backup/restic-prepare.sh:APP_SERVICE] [scripts/backup/restic-prepare.sh:DUMP_FILE]
+- `restic-prepare.sh` runs its arguments, if any, as a command after the dump and before it starts the service again. [scripts/backup/restic-prepare.sh:post-dump command]
 - `restic-restore-drill.sh` reads `SNAPSHOT_ID`, `SAMPLE_INCLUDE_PATH`, `DB_DUMP_INCLUDE_PATH`, `RESTORE_TARGET_DIR`, and `MAX_SAMPLE_BYTES` (default 104857600). [scripts/backup/restic-restore-drill.sh:SNAPSHOT_ID] [scripts/backup/restic-restore-drill.sh:MAX_SAMPLE_BYTES]
 - The environment must give `restic` its repository and password. [tests/vm-backup-restore.nix:RESTIC_REPOSITORY]
 - Tests can replace the tools with `PG_DUMP_BIN`, `PG_RESTORE_BIN`, `SYSTEMCTL_BIN`, and `RESTIC_BIN`. [scripts/backup/restic-prepare.sh:PG_DUMP_BIN] [scripts/backup/restic-restore-drill.sh:RESTIC_BIN]

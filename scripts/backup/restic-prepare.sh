@@ -72,7 +72,13 @@ main() {
     log "Moving verified dump into place: ${DUMP_FILE}"
     mv -f "$PART_FILE" "$DUMP_FILE"
 
-    log "Database backup preparation complete"
+    # Run the optional command from the arguments while the service is still stopped.
+    if [[ $# -gt 0 ]]; then
+        log "Running post-dump command: $1"
+        "$@"
+    fi
+
+    log "Backup preparation complete"
 }
 
 main "$@"

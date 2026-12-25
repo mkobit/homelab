@@ -79,14 +79,12 @@ Separate high-churn state from irreplaceable originals so routine database heart
 
 ### Atomic `pg_dump -Fc` and ZFS snapshot ordering
 
-[modules/backups.nix](../../modules/backups.nix) and [scripts/backup/restic-prepare.sh](../../scripts/backup/restic-prepare.sh) currently have four gaps that `homelab-4te.2` must fix:
-1. `restic-prepare.sh` restarts `APP_SERVICE` in its `EXIT` trap before `modules/backups.nix` takes `zfs snapshot`, allowing writes between `pg_dump` and the ZFS snapshot.
-   Move the `podman-immich-server` stop/start `EXIT` trap to wrap both `pg_dump -Fc` and `zfs snapshot` before restarting `podman-immich-server` and starting the WAN `restic` upload.
-2. `restic-prepare.sh` invokes host `pkgs.postgresql` `pg_dump` directly, which cannot reach an isolated `immich-postgres` container without exposing port `5432` and risks a PostgreSQL major-version mismatch.
+[modules/backups.nix](../../modules/backups.nix) and [scripts/backup/restic-prepare.sh](../../scripts/backup/restic-prepare.sh) run `pg_dump -Fc` and `zfs snapshot` while the service is stopped, and back up the staged snapshot when `zfsDatasets` includes `tank/photos` ([ADR 0004](0004-backups-and-volume-isolation.md)).
+Two gaps remain that `homelab-4te.2` must fix:
+1. `restic-prepare.sh` invokes host `pkgs.postgresql` `pg_dump` directly, which cannot reach an isolated `immich-postgres` container without exposing port `5432` and risks a PostgreSQL major-version mismatch.
    Add `homelab.backups.prepare.dbContainer` (`nullOr str`, default `null`) and `dbUser` (`str`, default `"immich"`) to [modules/backups.nix](../../modules/backups.nix).
    When `dbContainer != null`, execute `podman exec "$DB_CONTAINER" pg_dump -Fc -U "$DB_USER" "$DB_NAME"` and `podman exec -i "$DB_CONTAINER" pg_restore --list` so client and server versions always match while keeping host `pg_dump` intact for [tests/vm-backup-restore.nix](../../tests/vm-backup-restore.nix).
-3. Point `homelab.backups.paths` at the read-only ZFS snapshot staging path (`/run/restic-view/photos`) when `zfsDatasets` includes `tank/photos`, instead of reading live `/tank/photos`.
-4. Gate `homelab.backups.prepare.enable` on `config.homelab.immich.enable or false` (or an explicit Postgres target) so `systemctl stop` never fails when Immich is disabled.
+2. Gate `homelab.backups.prepare.enable` on `config.homelab.immich.enable or false` (or an explicit Postgres target) so `systemctl stop` never fails when Immich is disabled.
 
 Disable Immich's built-in internal database dump cron (`DB_BACKUP` disabled) so dumps do not duplicate into `tank/photos`.
 
