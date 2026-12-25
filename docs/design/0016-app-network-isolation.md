@@ -61,7 +61,26 @@ The locked nixpkgs has Podman 6.2.1 and netavark 2.1.0.
 - A drop in one nftables table is final. An accept in `homelab-fw` cannot cancel a netavark isolation drop, so direct rules between two bridges need `isolate=false` on both.
 - netavark [does not set up published ports on an `--internal` network](https://github.com/containers/netavark/blob/v2.1.0/src/network/bridge.rs). Thus an app with a web UI needs a normal bridge, and the firewall must limit its internet access.
 
-These points come from the release notes and source code. A test in a VM started, but it is not complete.
+### Test result
+
+A VM test on 2026-12-25 used the locked Podman and netavark, test listeners, and [firewall.nix](../../modules/firewall.nix). Each probe ran two times: with the repository firewall, and with only the netavark rules.
+
+| Connection | With the repository firewall | netavark only |
+| :--- | :--- | :--- |
+| Two containers on one bridge (own bridge or `podman0`) | Open | Open |
+| Default bridge to default bridge | Closed | Closed |
+| Default bridge to `isolate=false`, and the reverse | Closed | Closed |
+| `isolate=false` to `isolate=false` | Closed | Open |
+| `isolate=true` to `isolate=false` | Closed | Open |
+| Container in two networks to a container in the second network | Open | Open |
+| Container to a port that another network publishes on a host address | Closed | **Open** |
+| Host socket on the gateway of the source app, listed port | Open | Open |
+| Host socket, unlisted port | Closed | **Open** |
+| Host socket on the gateway of a different app | Closed | **Open** |
+
+Thus netavark separates the bridges, but only the repository firewall protects the host sockets and the ports on host addresses. If the firewall does not load, each app can open all sockets.
+
+The test did not prove the DNS points: the firewall gave the test bridges no DNS access, so all lookups timed out. The `--internal` point comes from the source code only.
 
 ## Options
 
@@ -84,7 +103,7 @@ Bazarr --> its own gateway:7878 --> systemd proxy --> 127.0.0.1:7878 --> Radarr
 ```
 
 - **One list:** the path table becomes one Nix list of source, destination, and port. The networks, sockets, and firewall rules all come from it. A path exists only when both apps are enabled, so the enable toggles continue to work.
-- **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules.
+- **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules. The sockets must not start without the firewall, because only the firewall protects them (see the test result).
 - **Names:** a fixed host entry in each source container points, for example, `prowlarr` to its gateway. The addresses in the app settings stay the same.
 - **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change.
 - **Bazarr:** it gets its own bridge, with paths to Radarr and Sonarr and TCP 443. It does not join a manager network.
@@ -103,6 +122,8 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 4. An unlisted port on a permitted destination fails, and the reverse direction fails unless it is in the table.
 5. A port published on a host address stays closed to other containers.
 6. With one app disabled, its network and sockets do not exist.
+7. If the firewall fails to load, the sockets do not start.
+8. Each app resolves the names of its permitted destinations, and no other app names.
 
 ## Implementation steps
 
