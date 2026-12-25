@@ -8,16 +8,90 @@
 }:
 
 let
+  inherit (pkgs) lib;
+
+  modules = [
+    firewallModule
+    tailscaleModule
+    tailscaleSidecarModule
+    jellyfinModule
+  ];
+
+  # Return the failed Jellyfin LAN assertions for one lanAccess configuration.
+  lanFailures =
+    lanAccess:
+    let
+      evaluated = import (pkgs.path + "/nixos/lib/eval-config.nix") {
+        inherit (pkgs.stdenv.hostPlatform) system;
+        modules = modules ++ [
+          {
+            homelab.firewall.lanInterfaces = [ "lan0" ];
+            homelab.jellyfin = {
+              enable = true;
+              inherit lanAccess;
+            };
+          }
+        ];
+      };
+    in
+    map (failed: failed.message) (
+      lib.filter (
+        item: !item.assertion && lib.hasInfix "jellyfin.lanAccess" item.message
+      ) evaluated.config.assertions
+    );
+  validLan = {
+    enable = true;
+    address = "192.168.1.10";
+    interface = "lan0";
+    sourceRanges = [ "192.168.1.0/24" ];
+  };
+  rejects = text: override: lib.any (lib.hasInfix text) (lanFailures (validLan // override));
+
   fixtureImage = pkgs.dockerTools.buildImage {
     name = "localhost/jellyfin-scope-fixture";
     tag = "test";
-    copyToRoot = pkgs.busybox;
+    config.Env = [ "PATH=${pkgs.busybox}/bin" ];
     config.Cmd = [
-      "/bin/sleep"
-      "3600"
+      "${pkgs.busybox}/bin/httpd"
+      "-f"
+      "-p"
+      "8096"
+      "-h"
+      "/data/movies"
     ];
   };
+
+  jellyfinFixture = {
+    imports = modules;
+
+    virtualisation.oci-containers.containers.jellyfin = {
+      autoStart = false;
+      image = lib.mkForce "localhost/jellyfin-scope-fixture:test";
+      imageFile = fixtureImage;
+      pull = "never";
+    };
+  };
 in
+# BR-01: LAN access must fail evaluation unless one private address, interface, and range are set.
+assert lanFailures { enable = false; } == [ ];
+assert lanFailures validLan == [ ];
+assert rejects "both address and interface" { address = null; };
+assert rejects "both address and interface" { interface = null; };
+assert lib.all (address: rejects "one private IPv4 address" { inherit address; }) [
+  "0.0.0.0"
+  "::"
+  "[::]"
+  "127.0.0.1"
+  "100.64.0.1"
+  "192.0.2.10"
+];
+assert rejects "lanAccess.interface" { interface = "wan0"; };
+assert lib.all (range: rejects "sourceRanges" { sourceRanges = [ range ]; }) [
+  "0.0.0.0/0"
+  "192.168.0.0/8"
+  "192.0.2.0/24"
+];
+assert rejects "sourceRanges" { sourceRanges = [ ]; };
 pkgs.testers.runNixOSTest {
   name = "homelab-jellyfin";
 
@@ -25,12 +99,7 @@ pkgs.testers.runNixOSTest {
     nas =
       { lib, ... }:
       {
-        imports = [
-          firewallModule
-          tailscaleModule
-          tailscaleSidecarModule
-          jellyfinModule
-        ];
+        imports = [ jellyfinFixture ];
 
         homelab.jellyfin = {
           enable = true;
@@ -50,13 +119,6 @@ pkgs.testers.runNixOSTest {
           video.gid = lib.mkForce 612;
         };
 
-        virtualisation.oci-containers.containers.jellyfin = {
-          autoStart = false;
-          image = lib.mkForce "localhost/jellyfin-scope-fixture:test";
-          imageFile = fixtureImage;
-          pull = "never";
-        };
-
         systemd.tmpfiles.rules = [
           "d /var/lib/media/movies 0770 2001 2002 -"
           "d /var/lib/media/tv 0770 2001 2002 -"
@@ -74,14 +136,48 @@ pkgs.testers.runNixOSTest {
     nas_disabled =
       { ... }:
       {
-        imports = [
-          firewallModule
-          tailscaleModule
-          tailscaleSidecarModule
-          jellyfinModule
-        ];
+        imports = modules;
 
         homelab.jellyfin.enable = false;
+      };
+
+    # eth1 is the home network. eth2 is a different network.
+    nas_lan =
+      { config, ... }:
+      {
+        imports = [ jellyfinFixture ];
+
+        virtualisation.vlans = [
+          1
+          2
+        ];
+        homelab = {
+          firewall.lanInterfaces = [ "eth1" ];
+          jellyfin = {
+            enable = true;
+            lanAccess = {
+              enable = true;
+              address = config.networking.primaryIPAddress;
+              interface = "eth1";
+              sourceRanges = [ "192.168.1.0/24" ];
+            };
+          };
+        };
+        systemd.tmpfiles.rules = [
+          "d /var/lib/media/movies 0755 root root -"
+          "d /var/lib/media/tv 0755 root root -"
+          "f /var/lib/media/movies/sample 0644 root root - movie"
+        ];
+      };
+
+    client =
+      { pkgs, ... }:
+      {
+        virtualisation.vlans = [
+          1
+          2
+        ];
+        environment.systemPackages = [ pkgs.curl ];
       };
   };
 
@@ -170,6 +266,59 @@ pkgs.testers.runNixOSTest {
               nas.succeed("systemctl start podman-jellyfin")
               nas.succeed("podman exec jellyfin test -r /data/movies/sample")
               nas.succeed("podman exec jellyfin test -f /cache/fixture-state")
+
+      # ADR 0005: only the LAN interface and range can reach Jellyfin on the LAN address.
+      nas_lan.wait_for_unit("multi-user.target")
+      client.wait_for_unit("multi-user.target")
+      lan_ip = "${nodes.nas_lan.networking.primaryIPAddress}"
+      other_ip = nas_lan.succeed("ip -4 -o addr show dev eth2").split()[3].split("/")[0]
+      client_ip = client.succeed("ip -4 -o addr show dev eth1").split()[3].split("/")[0]
+      nas_lan.succeed("systemctl start podman-jellyfin")
+      nas_lan.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:8096/sample | grep -q movie", timeout=60)
+      nas_lan.succeed("nft list ruleset | grep -q 'dport 8096 accept'")
+
+      # Count packets before the filters, so a rejected case proves that its packets arrived.
+      nas_lan.succeed(
+          "nft add table inet probe; "
+          "nft add chain inet probe pre '{ type filter hook prerouting priority -350; }'; "
+          "nft add rule inet probe pre iifname eth1 tcp dport 9999 counter comment port; "
+          "nft add rule inet probe pre iifname eth2 tcp dport 8096 counter comment interface; "
+          "nft add rule inet probe pre ip saddr 198.51.100.5 tcp dport 8096 counter comment range"
+      )
+
+      def assert_arrived(name):
+          rule = nas_lan.succeed(f"nft list table inet probe | grep 'comment \"{name}\"'")
+          assert "packets 0 " not in rule, f"The {name} probe did not reach the NAS: {rule}"
+
+      with subtest("A LAN client reaches Jellyfin and the container stays on loopback"):
+          client.succeed(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample | grep -q movie")
+          published = nas_lan.succeed("podman port jellyfin 8096/tcp").strip()
+          assert published == "127.0.0.1:8096", f"Expected loopback-only publication, got {published!r}"
+
+      with subtest("LAN access returns after the interface disappears and returns"):
+          nas_lan.succeed("ip link set eth1 down && ip link set eth1 name lost0")
+          client.fail(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample")
+          nas_lan.succeed("ip link set lost0 name eth1 && ip link set eth1 up")
+          client.wait_until_succeeds(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample | grep -q movie", timeout=60)
+
+      with subtest("A different port on the LAN is closed"):
+          nas_lan.succeed("systemd-run --unit=other-service ${pkgs.busybox}/bin/httpd -f -p 9999 -h /var/lib/media/movies")
+          nas_lan.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9999/sample", timeout=60)
+          client.fail(f"curl -sf --max-time 5 http://{lan_ip}:9999/sample")
+          assert_arrived("port")
+
+      with subtest("A source address out of the LAN range is rejected"):
+          nas_lan.succeed("ip route add 198.51.100.5/32 dev eth1")
+          client.succeed("ip addr add 198.51.100.5/32 dev eth1")
+          client.fail(f"curl -sf --max-time 5 --interface 198.51.100.5 http://{lan_ip}:8096/sample")
+          assert_arrived("range")
+
+      with subtest("A non-LAN interface is rejected"):
+          client.fail(f"curl -sf --max-time 5 http://{other_ip}:8096/sample")
+          # Use the LAN address and a LAN source address, so that only the interface is different.
+          client.succeed(f"ip route add {lan_ip}/32 via {other_ip} dev eth2 src {client_ip}")
+          client.fail(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample")
+          assert_arrived("interface")
 
       # ADR 0006: disabled module must not register container or sidecar units.
       nas_disabled.fail("systemctl list-unit-files | grep -q podman-jellyfin")

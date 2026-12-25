@@ -10,6 +10,34 @@ let
   cfg = config.homelab.jellyfin;
   inherit (config.users.groups) render video;
 
+  # LAN access (ADR 0005): a host socket on one private address and interface.
+  lanCfg = cfg.lanAccess;
+  lanConfigured = lanCfg.enable && lanCfg.address != null && lanCfg.interface != null;
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+  isPrivateIpv4 =
+    value:
+    builtins.match "(10\\.${octet}|172\\.(1[6-9]|2[0-9]|3[01])|192\\.168)\\.${octet}\\.${octet}" value
+    != null;
+  # Each range must stay inside one RFC 1918 block, so the prefix cannot be shorter than the block prefix.
+  isPrivateIpv4Range =
+    value:
+    let
+      parts = lib.splitString "/" value;
+      address = builtins.head parts;
+      prefix = lib.last parts;
+      minimumPrefix =
+        if lib.hasPrefix "10." address then
+          8
+        else if lib.hasPrefix "172." address then
+          12
+        else
+          16;
+    in
+    builtins.length parts == 2
+    && isPrivateIpv4 address
+    && builtins.match "[1-9]|[12][0-9]|3[0-2]" prefix != null
+    && lib.toInt prefix >= minimumPrefix;
+
   stateDirectoryRule =
     path:
     let
@@ -98,7 +126,40 @@ in
     listenAddress = lib.mkOption {
       type = lib.types.str;
       default = "127.0.0.1";
-      description = "Host IPv4 address bound for Jellyfin (must stay 127.0.0.1 per BR-01).";
+      description = "Host IPv4 address bound for Jellyfin (must stay 127.0.0.1 per BR-01). Use lanAccess for the home network.";
+    };
+
+    lanAccess = {
+      enable = lib.mkEnableOption "Jellyfin HTTP access from the home network on one LAN address and interface";
+
+      address = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          Private IPv4 address of this host on the home network. Required when
+          lanAccess is enabled. A wildcard, loopback, public, or Tailscale
+          address fails evaluation (BR-01). Keep the address stable with a
+          static address or a DHCP reservation.
+        '';
+      };
+
+      interface = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          LAN interface that holds the address. Required when lanAccess is
+          enabled, and must be in homelab.firewall.lanInterfaces.
+        '';
+      };
+
+      sourceRanges = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = ''
+          Private IPv4 ranges in CIDR notation that can connect. At least one
+          range is required when lanAccess is enabled.
+        '';
+      };
     };
 
     port = lib.mkOption {
@@ -247,6 +308,32 @@ in
         message = "homelab.jellyfin.listenAddress must be 127.0.0.1 (BR-01).";
       }
       {
+        assertion = !lanCfg.enable || (lanCfg.address != null && lanCfg.interface != null);
+        message = "homelab.jellyfin.lanAccess requires both address and interface when it is enabled (BR-01).";
+      }
+      {
+        assertion = !lanCfg.enable || lanCfg.address == null || isPrivateIpv4 lanCfg.address;
+        message = "homelab.jellyfin.lanAccess.address must be one private IPv4 address, not a wildcard, loopback, public, or Tailscale address (BR-01).";
+      }
+      {
+        assertion =
+          !lanCfg.enable
+          || lanCfg.interface == null
+          || (
+            builtins.match "[A-Za-z0-9_.-]{1,15}" lanCfg.interface != null
+            && builtins.elem lanCfg.interface config.homelab.firewall.lanInterfaces
+            && !(builtins.elem lanCfg.interface (
+              config.homelab.firewall.wanInterfaces ++ [ config.homelab.firewall.tailscaleInterface ]
+            ))
+          );
+        message = "homelab.jellyfin.lanAccess.interface must be in homelab.firewall.lanInterfaces and must not be a WAN or Tailscale interface (BR-01).";
+      }
+      {
+        assertion =
+          !lanCfg.enable || (lanCfg.sourceRanges != [ ] && lib.all isPrivateIpv4Range lanCfg.sourceRanges);
+        message = "homelab.jellyfin.lanAccess.sourceRanges must list at least one private IPv4 CIDR range (BR-01).";
+      }
+      {
         assertion = config.networking.firewall.filterForward;
         message = "networking.firewall.filterForward must be true to prevent container DNAT bypasses (BR-01, SEC-02).";
       }
@@ -272,8 +359,39 @@ in
       }
     ];
 
-    systemd.tmpfiles.rules = map stateDirectoryRule stateDirectories;
-    systemd.services.podman-jellyfin.serviceConfig.ExecStartPre = lib.mkBefore [ "${checkMountPaths}" ];
+    systemd = {
+      tmpfiles.rules = map stateDirectoryRule stateDirectories;
+
+      # The container stays on loopback. This host socket avoids netavark DNAT, so
+      # the INPUT rules in modules/firewall.nix apply to all LAN connections.
+      sockets.jellyfin-lan = lib.mkIf lanConfigured {
+        description = "Jellyfin HTTP socket on the home network";
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = "${lanCfg.address}:${toString cfg.port}";
+          # Let the socket start before the interface gets its address.
+          FreeBind = true;
+        };
+      };
+
+      services = {
+        podman-jellyfin.serviceConfig.ExecStartPre = lib.mkBefore [ "${checkMountPaths}" ];
+
+        jellyfin-lan = lib.mkIf lanConfigured {
+          description = "Forward home network connections to the Jellyfin loopback port";
+          requires = [ "jellyfin-lan.socket" ];
+          after = [ "jellyfin-lan.socket" ];
+          serviceConfig = {
+            ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.port}";
+            DynamicUser = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+            ProtectSystem = "strict";
+            ProtectHome = true;
+          };
+        };
+      };
+    };
 
     virtualisation = {
       podman.enable = lib.mkDefault true;

@@ -69,6 +69,22 @@ let
     iifname "${cfg.tailscaleInterface}" meta l4proto { icmp, ipv6-icmp } accept
   '';
 
+  # BR-01: the only TCP service open on the LAN. modules/jellyfin.nix validates these values.
+  jellyfin = config.homelab.jellyfin or { };
+  jellyfinLan = jellyfin.lanAccess or { };
+  jellyfinLanInputRule =
+    lib.optionalString
+      (
+        (jellyfin.enable or false)
+        && (jellyfinLan.enable or false)
+        && jellyfinLan.address != null
+        && jellyfinLan.interface != null
+        && jellyfinLan.sourceRanges != [ ]
+      )
+      ''
+        iifname "${jellyfinLan.interface}" ip saddr ${formatNftRawSet jellyfinLan.sourceRanges} ip daddr ${jellyfinLan.address} tcp dport ${toString jellyfin.port} accept
+      '';
+
   lanUdp41641Rule =
     if cfg.lanInterfaces != [ ] then
       "iifname ${lanMatch} udp dport 41641 accept"
@@ -80,6 +96,11 @@ let
   inputRuleBlocks = [
     ''
       ct state invalid drop
+
+      # Accept container replies to connections that this host opened to a 127.0.0.1 Podman port.
+      # conntrack restores the loopback address before this hook, so the next rule would drop them.
+      ct state established ct direction reply ct status dnat accept
+
       iifname != "lo" ip daddr 127.0.0.0/8 drop
       iifname != "lo" ip6 daddr ::1 drop
 
@@ -92,6 +113,10 @@ let
     (lib.optionalString cfg.allowTailscaleIngress (
       "# BR-01: allow only explicit host ports on Tailscale overlay, never full trust\n"
       + lib.removeSuffix "\n" tailscaleInputRules
+    ))
+    (lib.optionalString (jellyfinLanInputRule != "") (
+      "# BR-01: allow Jellyfin only from the set LAN ranges, on the set LAN interface and address\n"
+      + lib.removeSuffix "\n" jellyfinLanInputRule
     ))
     (lib.optionalString (cfg.lanInterfaces != [ ]) ''
       # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN interfaces
@@ -209,7 +234,10 @@ in
             lib.genAttrs cfg.lanInterfaces (_: {
               allowedUDPPorts = [ 41641 ];
             });
-        extraInputRules = tailscaleInputRules;
+        extraInputRules = joinRuleBlocks [
+          tailscaleInputRules
+          jellyfinLanInputRule
+        ];
         extraForwardRules = joinRuleBlocks [
           mediaForwardRules
           exitNodeForwardRules
