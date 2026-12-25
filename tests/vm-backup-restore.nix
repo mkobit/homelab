@@ -72,6 +72,11 @@ pkgs.testers.runNixOSTest {
         key = "test_secret";
       };
 
+      # The test creates a file-backed "tank" pool, so no disk or device path is necessary.
+      boot.supportedFilesystems = [ "zfs" ];
+      boot.zfs.forceImportRoot = false;
+      networking.hostId = "deadbeef";
+
       services.postgresql = {
         enable = true;
         ensureDatabases = [ "immich" ];
@@ -88,6 +93,8 @@ pkgs.testers.runNixOSTest {
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           Type = "simple";
+          # Write on each start. The first start is before the pool exists, so ignore that failure.
+          ExecStartPre = "-${pkgs.coreutils}/bin/touch /tank/photos/written-after-restart";
           ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
         };
       };
@@ -98,11 +105,10 @@ pkgs.testers.runNixOSTest {
         passwordFile = config.sops.secrets."restic-password".path;
         environmentFile = null;
         initialize = true;
-        paths = [
-          "/tank/photos"
-          "/tank/music"
-          "/tank/documents"
-          "/var/backups/db"
+        prepare.zfsDatasets = [
+          "tank/photos"
+          "tank/music"
+          "tank/documents"
         ];
       };
 
@@ -117,6 +123,12 @@ pkgs.testers.runNixOSTest {
     nas.wait_for_unit("multi-user.target")
     nas.wait_for_unit("postgresql.service")
     nas.wait_for_unit("immich-server.service")
+
+    with subtest("Create ZFS datasets"):
+        nas.succeed("truncate -s 512M /var/lib/tank.img")
+        nas.succeed("zpool create tank /var/lib/tank.img")
+        for dataset in ("photos", "music", "documents"):
+            nas.succeed(f"zfs create tank/{dataset}")
 
     with subtest("Seed PostgreSQL database and irreplaceable/excluded filesystem fixtures"):
         nas.succeed(
@@ -149,9 +161,9 @@ pkgs.testers.runNixOSTest {
             "restic ls latest"
         )
         for expected in (
-            "/tank/photos/vacation.jpg",
-            "/tank/music/track.flac",
-            "/tank/documents/tax-2025.pdf",
+            "/run/restic-view/photos/vacation.jpg",
+            "/run/restic-view/music/track.flac",
+            "/run/restic-view/documents/tax-2025.pdf",
             "/var/backups/db/immich.dump",
         ):
             assert expected in snapshot_files, f"Missing expected path {expected} in snapshot"
@@ -164,15 +176,23 @@ pkgs.testers.runNixOSTest {
         ):
             assert excluded not in snapshot_files, f"Unexpected excluded file {excluded} in snapshot"
 
+    with subtest("ADR 0004: backup reads the ZFS snapshot from before the service restart"):
+        nas.succeed("test -e /tank/photos/written-after-restart")
+        assert "written-after-restart" not in snapshot_files, "Backup contains a write from after the restart"
+        assert "/tank/photos" not in snapshot_files, "Backup contains live files of a staged dataset"
+        nas.fail("findmnt --list --noheadings --output TARGET | grep -F /run/restic-view")
+        nas.fail("zfs list -H -t snapshot -o name | grep -F @restic-staging")
+
     with subtest("BR-07: partial restore drill restores canary sample and verifies DB dump integrity"):
         nas.succeed(
             "RESTIC_REPOSITORY=/var/lib/restic-repo "
             "RESTIC_PASSWORD_FILE=/run/secrets/restic-password "
             "DB_DUMP_INCLUDE_PATH=/var/backups/db/immich.dump "
+            "SAMPLE_INCLUDE_PATH=/run/restic-view/photos/canary "
             "RESTORE_TARGET_DIR=/tmp/restore-drill "
             "${pkgs.bash}/bin/bash ${../scripts/backup/restic-restore-drill.sh}"
         )
-        restored_sample = nas.succeed("cat /tmp/restore-drill/tank/photos/canary/sample.jpg").strip()
+        restored_sample = nas.succeed("cat /tmp/restore-drill/run/restic-view/photos/canary/sample.jpg").strip()
         assert restored_sample == "canary-sample-bytes", (
             f"Unexpected restored canary sample content: {restored_sample!r}"
         )
@@ -183,8 +203,28 @@ pkgs.testers.runNixOSTest {
             "RESTIC_PASSWORD_FILE=/run/secrets/restic-password "
             "MAX_SAMPLE_BYTES=5 "
             "DB_DUMP_INCLUDE_PATH=/var/backups/db/immich.dump "
+            "SAMPLE_INCLUDE_PATH=/run/restic-view/photos/canary "
             "RESTORE_TARGET_DIR=/tmp/restore-drill-cap "
             "${pkgs.bash}/bin/bash ${../scripts/backup/restic-restore-drill.sh}"
         )
+
+    with subtest("ADR 0004: service restarts and no backup runs when the ZFS snapshot fails"):
+        nas.succeed("zfs snapshot tank/documents@restic-staging")
+        nas.succeed("zfs hold test tank/documents@restic-staging")
+        nas.succeed("rm /tank/photos/written-after-restart")
+        nas.fail("systemctl start restic-backups-offsite.service")
+        nas.succeed("systemctl is-active immich-server.service")
+        nas.succeed("test -e /tank/photos/written-after-restart")
+        count_snapshots = (
+            "RESTIC_REPOSITORY=/var/lib/restic-repo "
+            "RESTIC_PASSWORD_FILE=/run/secrets/restic-password "
+            "restic snapshots --json | grep -o short_id | wc -l"
+        )
+        assert nas.succeed(count_snapshots).strip() == "1", "A failed prepare step must not make a backup"
+
+    with subtest("ADR 0004: next backup succeeds after a failed run"):
+        nas.succeed("zfs release test tank/documents@restic-staging")
+        nas.succeed("systemctl start restic-backups-offsite.service")
+        assert nas.succeed(count_snapshots).strip() == "2", "The recovery run must make a backup"
   '';
 }
