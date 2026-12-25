@@ -295,6 +295,13 @@ pkgs.testers.runNixOSTest {
           published = nas_lan.succeed("podman port jellyfin 8096/tcp").strip()
           assert published == "127.0.0.1:8096", f"Expected loopback-only publication, got {published!r}"
 
+      with subtest("LAN access returns after the interface disappears and returns"):
+          nas_lan.succeed("ip link set eth1 down && ip link set eth1 name lost0")
+          nas_lan.wait_until_fails("systemctl is-active jellyfin-lan.socket", timeout=60)
+          nas_lan.succeed("ip link set lost0 name eth1 && ip link set eth1 up")
+          nas_lan.wait_for_unit("jellyfin-lan.socket", timeout=60)
+          client.wait_until_succeeds(f"curl -sf --max-time 5 http://{lan_ip}:8096/sample | grep -q movie", timeout=60)
+
       with subtest("A different port on the LAN is closed"):
           nas_lan.succeed("systemd-run --unit=other-service ${pkgs.busybox}/bin/httpd -f -p 9999 -h /var/lib/media/movies")
           nas_lan.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9999/sample", timeout=60)
