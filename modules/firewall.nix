@@ -48,6 +48,33 @@ let
     iifname ${srcMatch} oifname ${dstMatch} accept
   '';
 
+  # Containers on these bridges can use the bridge DNS server and TCP 443 on the internet only.
+  httpsBridgeInputRules = lib.concatMapStrings (bridge: ''
+    iifname "${bridge.interface}" ip saddr ${bridge.subnet} ip daddr ${bridge.gateway} meta l4proto { tcp, udp } th dport 53 accept
+  '') cfg.httpsBridges;
+
+  httpsBridgeForwardRules = lib.concatMapStrings (
+    bridge:
+    let
+      oifMatch = lib.optionalString (vpnEgressInterfaces != [ ]) "oifname ${vpnEgressMatch} ";
+    in
+    ''
+      iifname "${bridge.interface}" ip daddr { ${privateIpv4Cidrs} } drop
+      iifname "${bridge.interface}" ${oifMatch}meta nfproto ipv4 tcp dport 443 accept
+      iifname "${bridge.interface}" drop
+    ''
+  ) cfg.httpsBridges;
+
+  # Containers on these bridges can use the listed host ports only. Nothing is routed.
+  controlBridgeInputRules = lib.concatMapStrings (bridge: ''
+    iifname "${bridge.interface}" ip saddr ${bridge.subnet} ip daddr ${bridge.gateway} tcp dport ${formatNftRawSet (map toString bridge.tcpPorts)} accept
+  '') cfg.controlBridges;
+
+  controlBridgeForwardRules = lib.concatMapStrings (bridge: ''
+    iifname "${bridge.interface}" drop
+    oifname "${bridge.interface}" drop
+  '') cfg.controlBridges;
+
   mediaForwardRules = lib.optionalString (
     cfg.mediaBridgeInterfaces != [ ] && cfg.lanInterfaces != [ ]
   ) (mkGuardedForwardAccept mediaMatch lanMatch);
@@ -118,6 +145,13 @@ let
       "# BR-01: allow Jellyfin only from the set LAN ranges, on the set LAN interface and address\n"
       + lib.removeSuffix "\n" jellyfinLanInputRule
     ))
+    (lib.optionalString (httpsBridgeInputRules != "") (
+      "# Container DNS on the HTTPS-only bridges\n" + lib.removeSuffix "\n" httpsBridgeInputRules
+    ))
+    (lib.optionalString (controlBridgeInputRules != "") (
+      "# BR-02: control listeners, only from their own bridge\n"
+      + lib.removeSuffix "\n" controlBridgeInputRules
+    ))
     (lib.optionalString (cfg.lanInterfaces != [ ]) ''
       # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN interfaces
       iifname ${lanMatch} ip6 saddr fe80::/10 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
@@ -126,6 +160,11 @@ let
   ];
 
   forwardRuleBlocks = [
+    # Keep this block first: the next block accepts established traffic.
+    (lib.optionalString (controlBridgeForwardRules != "") (
+      "# BR-02: never route traffic into or out of a control bridge\n"
+      + lib.removeSuffix "\n" controlBridgeForwardRules
+    ))
     ''
       ct state invalid drop
       iifname != "lo" ip daddr 127.0.0.0/8 drop
@@ -139,6 +178,11 @@ let
     (lib.optionalString (exitNodeForwardRules != "") (
       "# BR-01: allow Tailscale exit node egress while blocking RFC1918/CGNAT/link-local\n"
       + lib.removeSuffix "\n" exitNodeForwardRules
+    ))
+    # Keep this block before the media rules, which accept all ports.
+    (lib.optionalString (httpsBridgeForwardRules != "") (
+      "# HTTPS-only bridges: allow only TCP 443 to public IPv4 addresses\n"
+      + lib.removeSuffix "\n" httpsBridgeForwardRules
     ))
     (lib.optionalString (mediaForwardRules != "") (
       "# Non-VPN media bridge: allow internet metadata/updates while blocking LAN lateral scans\n"
@@ -155,6 +199,21 @@ let
       )
     ))
   ];
+
+  bridgeOptions =
+    lib.mapAttrs
+      (
+        _: description:
+        lib.mkOption {
+          type = lib.types.nonEmptyStr;
+          inherit description;
+        }
+      )
+      {
+        interface = "Linux bridge interface name.";
+        subnet = "IPv4 CIDR range of the bridge.";
+        gateway = "IPv4 address of the host on the bridge.";
+      };
 in
 {
   options.homelab.firewall = {
@@ -174,6 +233,27 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Non-VPN media container bridge interfaces allowed internet egress without LAN lateral access.";
+    };
+
+    httpsBridges = lib.mkOption {
+      type = lib.types.listOf (lib.types.submodule { options = bridgeOptions; });
+      default = [ ];
+      description = "Container bridges with DNS on the gateway and egress only to TCP 443 on public IPv4 addresses.";
+    };
+
+    controlBridges = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = bridgeOptions // {
+            tcpPorts = lib.mkOption {
+              type = lib.types.nonEmptyListOf lib.types.port;
+              description = "Host TCP ports on the bridge gateway that its containers can use.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      description = "Internal container bridges that can reach only the listed host ports and are never routed.";
     };
 
     vpnBridgeInterfaces = lib.mkOption {
@@ -237,8 +317,12 @@ in
         extraInputRules = joinRuleBlocks [
           tailscaleInputRules
           jellyfinLanInputRule
+          httpsBridgeInputRules
+          controlBridgeInputRules
         ];
         extraForwardRules = joinRuleBlocks [
+          controlBridgeForwardRules
+          httpsBridgeForwardRules
           mediaForwardRules
           exitNodeForwardRules
           vpnEndpointForwardRules
