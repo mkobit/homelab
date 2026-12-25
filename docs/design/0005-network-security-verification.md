@@ -390,23 +390,25 @@ Controls:
 
 1. Each listener and rule uses the set address. Evaluation fails if LAN access is on and the address or interface is missing. It also fails for a wildcard, loopback, public, or Tailscale address, an interface that is not in `lanInterfaces`, and an empty or public source range.
 2. `nixos-fw` and `homelab-fw` both use policy `drop` on `input`. Both accept only this match: LAN interface, source range, LAN address, and the Jellyfin TCP port.
-3. The socket uses `BindToDevice`, so the kernel also rejects connections from other interfaces.
+3. The socket uses `BindToDevice`, so the kernel also rejects connections from other interfaces. The socket stops when the interface disappears, and the device unit starts it again when the interface returns.
 4. The `forward` chains have no new rule. IPv6 and UDP discovery stay closed.
 
 One related `input` rule changes for all services. The rule that drops loopback destinations on interfaces other than `lo` also dropped container replies, because conntrack restores `127.0.0.1` before the `input` hook. As a result, no host process, which includes Tailscale Serve, could use a Podman port on `127.0.0.1`. `homelab-fw` now accepts `ct state established ct direction reply ct status dnat` before that rule. New connections from a different interface to `127.0.0.0/8` are still dropped.
 
 Residual risks:
 
-- A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. Accounts and parental limits are the only controls after the firewall.
+- A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. The path also accepts administrator credentials. Administration through Tailscale is a convention, so the administrator password is the only barrier. The failed sign-in limit does not work on the pinned Jellyfin version.
+- On an instance that is not set up, the first-run wizard accepts requests without authentication. Keep LAN access off during setup, a configuration restore, and a reset. ADR 0003 gives the sequence.
+- A LAN device can take the TV address, so a `/32` source range decreases exposure but does not authenticate the TV.
 - Jellyfin logs do not show the address of a LAN client. If the Podman gateway is a known proxy, a LAN client can also send a false `X-Forwarded-For` value. Do not use an address in the Jellyfin log as evidence, and do not use Jellyfin address rules to protect the administrator account.
 
-Points for the reviewer:
+The Security/Design review gave these recommendations. The owner has not approved them, so the status stays **Proposed**.
 
 - Accept the reply rule before the loopback drop rule in `homelab-fw`.
-- Accept the host socket and the loss of LAN client addresses, or select the Podman port with a `forward` exception.
-- Accept plain HTTP on the LAN for a restricted account.
-- Accept a sign-in page that is available to all devices in the source range, or limit the range to the TV address (`/32`).
-- Keep UDP 7359 discovery closed, or open it for easier setup.
+- Accept the host socket and the loss of LAN client addresses. Do not use the Podman port with a `forward` exception.
+- Accept plain HTTP on the LAN only for the restricted TV account.
+- Start with only the TV address (`/32`) as the source range. Make it wider only for phone casting.
+- Keep UDP 7359 discovery closed.
 
 ## Torrent VPN isolation and killswitch (`BR-02`)
 
@@ -506,7 +508,7 @@ The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated 
 4. **IPv6, DNS, and RFC1918 leak protection (`BR-02`)**: Generates ephemeral test WireGuard keys via `wg genkey`, verifies traffic from `netns@vpn` reaches `vpn_peer` through `wg0`, and confirms IPv6, host DNS (`127.0.0.53`), and LAN subnets are unreachable inside `netns@vpn`.
 5. **Killswitch on VPN teardown (`BR-02`)**: Stops `wg-netns.service`, confirms the dependent `qbittorrent-sim.service` stops automatically via `BindsTo=`, and verifies zero egress packets cross `eth2` (WAN) via `nft` counters.
 
-[tests/vm-jellyfin.nix](../../tests/vm-jellyfin.nix) checks the Jellyfin LAN exception. A LAN client reaches Jellyfin. A different LAN port, a source address out of the range, and a non-LAN interface are rejected. The test also checks that invalid settings fail evaluation.
+[tests/vm-jellyfin.nix](../../tests/vm-jellyfin.nix) checks the Jellyfin LAN exception. A LAN client reaches Jellyfin. A different LAN port, a source address out of the range, and a non-LAN interface are rejected. LAN access returns after the interface disappears and returns. The test also checks that invalid settings fail evaluation.
 
 ## Resolved decisions
 

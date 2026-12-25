@@ -29,11 +29,13 @@ Status of this section: **Proposed**. The owner approved the direction in `homel
 | Location | Path | Protection |
 | :--- | :--- | :--- |
 | Home TV | `http://<LAN address>:8096` | LAN interface, address, and source range rules, then a Jellyfin account |
-| Away from home, and all administration | `https://jellyfin.<tailnet>.ts.net` | Tailscale grants and TLS, then a Jellyfin account |
+| Away from home, and administration by convention | `https://jellyfin.<tailnet>.ts.net` | Tailscale grants and TLS, then a Jellyfin account |
 
-- LAN access is off by default. Set `homelab.jellyfin.lanAccess` to an address, an interface, and source ranges after hardware procurement. The module does not contain real values.
+- LAN access is off by default. After hardware procurement and the first setup steps in [Jellyfin accounts](#jellyfin-accounts), set `homelab.jellyfin.lanAccess` to an address, an interface, and source ranges. The module does not contain real values.
 - Give the NAS a static address or a DHCP reservation. Do not add a router port, and keep UPnP port mappings for the NAS off (`BR-01`).
-- LAN traffic uses plain HTTP. A device on the home network can capture the TV session token. Thus, only a restricted account can use this path.
+- Start with a source range of only the TV address (`/32`). Make the range wider only if phone casting is necessary, because the phone and the Cast device must also connect. A `/32` range is not authentication: a different LAN device can take the TV address.
+- LAN traffic uses plain HTTP. A device on the home network can capture passwords and session tokens. Thus, use only the restricted TV account on this path.
+- Administration through Tailscale is a rule for people, not a technical control. The LAN path also accepts administrator credentials, and the administrator password is the only barrier.
 - All other services stay closed on the LAN. Automatic server discovery (UDP 7359) also stays closed, so type the server address on the TV one time.
 
 ### TV device and casting
@@ -47,7 +49,7 @@ Recommendation: use the Jellyfin Android TV app on a Google TV device as the pri
 | Can a phone cast with the Tailscale URL? | Not expected. The receiver connects to the server itself, and a standard Cast device is not in the tailnet. Use the LAN IP address in the phone app. | Medium, from the two rows above |
 | Can a browser cast from the LAN page? | No. Google requires [HTTPS for a web sender](https://developers.google.com/cast/docs/web_sender). Use the Android app. | High for the rule |
 | Does the Android TV app work with HTTP on the LAN? | The app [permits cleartext traffic](https://github.com/jellyfin/jellyfin-androidtv/blob/v0.20.3/app/src/main/AndroidManifest.xml) in v0.20.3. It connects directly and does not use a Cast receiver. With an IP address, it needs no DNS or certificate. | High from source. Playback is not tested. |
-| What is the current Google device? | Google [ended Chromecast production in 2024](https://blog.google/products/google-nest/chromecast-history/) and replaced it with the Google TV Streamer (4K), which has [gigabit Ethernet](https://store.google.com/us/product/google_tv_streamer_specs?hl=en-US). A [report from October 2026](https://9to5google.com/2026/10/09/next-gen-google-tv-streamer/) describes a new model from one unnamed source, with no date. | High for the end of Chromecast. Check the model and price again before purchase. |
+| What is the current Google device? | Google [ended Chromecast production in 2024](https://blog.google/products/google-nest/chromecast-history/) and replaced it with the Google TV Streamer (4K), which has an [Ethernet port](https://blog.google/products-and-platforms/devices/google-nest/google-tv-streamer/). The [store page](https://store.google.com/us/product/google_tv_streamer_specs?hl=en-US) lists 10/100/1000 Mbps, but it does not load in all tools. The US price [increased by $50 to $149.99](https://9to5google.com/2026/08/31/google-tv-streamer-increase/) in August 2026. A [report from October 2026](https://9to5google.com/2026/10/09/next-gen-google-tv-streamer/) describes a new model from one unnamed source, with no date. | High for the end of Chromecast. Check the model and price again before purchase. |
 
 Do these checks with a borrowed or existing Google TV or Cast device before you buy hardware. A temporary Jellyfin server on a workstation is sufficient, and the NAS is not necessary.
 
@@ -64,17 +66,18 @@ Nix does not configure Jellyfin accounts. An administrator does these steps in t
 
 | Account | Use | Settings |
 | :--- | :--- | :--- |
-| Administrator | Dashboard only, through the Tailscale HTTPS URL | Strong unique password. Hide it from login screens. Do not sign in on a TV. |
+| Administrator | Dashboard only. By convention, use only the Tailscale HTTPS URL. | Long, random, unique password. Hide it from login screens. Do not sign in on a TV. |
 | Home TV | Shared, signed in on the TV | Not an administrator. Remote connections, media deletion, downloads, and remote control of other users off. |
 | Travel TV | The [travel TV runbook](../travel-tv-runbook.md) | Separate account with remote connections on. |
 
-1. For the home TV account, give access only to child-appropriate libraries. Keep other titles in a different library.
-2. Set the maximum parental rating, and block items with no rating or an unrecognized rating. The owner selects the rating. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
-3. Set a limit for failed sign-in attempts on each account.
-4. Keep automatic sign-in on in the TV app, so that the TV opens the library without a password. Adults use a separate account on their own devices.
-5. In **Networking > Known proxies**, add the address that Jellyfin sees for Tailscale Serve. This is expected to be the Podman bridge gateway. Set **Local networks** to the LAN range and the container bridge range, and do not include `100.64.0.0/10`.
+1. Keep `lanAccess.enable` off until the setup is complete. Through Tailscale, complete the first-run wizard, the accounts, and step 6. Then set `lanAccess.enable`. On a new instance, the wizard accepts requests without authentication, so a LAN device could create the administrator account. Set `lanAccess.enable` to `false` before you restore or reset the Jellyfin configuration.
+2. For the home TV account, give access only to child-appropriate libraries. Keep other titles in a different library.
+3. Set the maximum parental rating, and block items with no rating or an unrecognized rating. The owner selects the rating. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
+4. Use a long random administrator password. Do not use the failed sign-in limit as a control. In the review test of the pinned version (10.11.11) with a limit of 3, the log showed `Disabling user`, but the correct password still worked, also after a restart. If an upgrade corrects this, a limit lets a LAN device disable an account with incorrect passwords.
+5. Keep automatic sign-in on in the TV app, so that the TV opens the library without a password. Adults use a separate account on their own devices.
+6. In **Networking > Known proxies**, add the address that Jellyfin sees for Tailscale Serve. This is expected to be the Podman bridge gateway. Set **Local networks** to the LAN range and the container bridge range, and do not include the Tailscale ranges `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
 
-Step 5 is necessary because Jellyfin uses the client address for the remote access setting and the internet bitrate limit. Without a known proxy, it [ignores forwarded addresses](https://jellyfin.org/docs/general/post-install/networking/reverse-proxy/), and a Tailscale client looks local. After step 5, confirm that the home TV account cannot sign in through Tailscale.
+Step 6 is what keeps the home TV account off the tailnet path. Jellyfin uses the client address for the remote access setting and the internet bitrate limit. Without a known proxy, it [ignores forwarded addresses](https://jellyfin.org/docs/general/post-install/networking/reverse-proxy/), and a Tailscale client looks local. In the review test, Jellyfin gave the TV account HTTP 403 from tailnet addresses only after the known proxy was set. After step 6, confirm that the home TV account cannot sign in through Tailscale.
 
 ## Torrent VPN isolation (`BR-02`)
 
