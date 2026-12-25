@@ -1,0 +1,295 @@
+# Offline VM test for failure alerts and the backup heartbeat (ADR 0007).
+# The node is the real NAS host configuration with a local HTTP server in place of
+# ntfy.sh and Healthchecks.io.
+{ pkgs, nasModules }:
+
+let
+  inherit (pkgs) lib;
+
+  # Records each request. While /run/mock/failures is more than zero, it answers with HTTP 500.
+  mockServer = pkgs.writeText "mock-server.py" ''
+    import glob, json, pathlib
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    root = pathlib.Path("/run/mock")
+    failures = root / "failures"
+
+    class Handler(BaseHTTPRequestHandler):
+        def handle_request(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+            # The client waits for the answer, so its arguments are still visible here.
+            arguments = b"".join(pathlib.Path(p).read_bytes() for p in glob.glob("/proc/[0-9]*/cmdline"))
+            token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            secrets = [value.encode() for value in (self.path.strip("/"), token) if value]
+            remaining = int(failures.read_text()) if failures.exists() else 0
+            failures.write_text(str(max(0, remaining - 1)))
+            record = {
+                "path": self.path,
+                "title": self.headers.get("Title"),
+                "authorization": self.headers.get("Authorization"),
+                "injected": self.headers.get("X-Injected"),
+                "body": body,
+                "secret_in_arguments": any(secret in arguments for secret in secrets),
+            }
+            with (root / "requests").open("a") as log:
+                log.write(json.dumps(record) + "\n")
+            self.send_response(500 if remaining else 200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = handle_request
+
+        def log_message(self, *args):
+            pass
+
+    HTTPServer(("127.0.0.1", 8099), Handler).serve_forever()
+  '';
+
+  evalNas =
+    module:
+    (import "${pkgs.path}/nixos/lib/eval-config.nix" {
+      inherit (pkgs.stdenv.hostPlatform) system;
+      modules = nasModules ++ [ module ];
+    }).config;
+
+  disabled = evalNas { homelab.alerting.enable = false; };
+  storePath = evalNas {
+    homelab.alerting.ntfy.urlFile = "${pkgs.writeText "example" "https://ntfy.example/topic"}";
+  };
+  recursive = evalNas { homelab.alerting.watchedUnits = [ "homelab-alert@example.service" ]; };
+  rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
+in
+# Disabled alerting leaves no trace in the units, ZED, or smartd.
+assert
+  !(lib.any (name: lib.hasPrefix "homelab-alert" name || lib.hasPrefix "homelab-dms" name) (
+    lib.attrNames disabled.systemd.services
+  ));
+assert lib.all (s: s.onFailure == [ ] && s.onSuccess == [ ]) (
+  lib.attrValues disabled.systemd.services
+);
+assert !(disabled.systemd.services.restic-backups-offsite.serviceConfig ? TimeoutStartSec);
+assert !(disabled.services.zfs.zed.settings ? ZED_EMAIL_PROG);
+assert !disabled.services.smartd.notifications.mail.enable;
+assert !(rejects "homelab.alerting" disabled);
+assert rejects "/nix/store" storePath;
+assert rejects "homelab-alert@" recursive;
+
+pkgs.testers.runNixOSTest {
+  name = "homelab-alerting";
+
+  nodes.nas =
+    { pkgs, ... }:
+    {
+      imports = nasModules;
+
+      homelab = {
+        alerting = {
+          allowInsecureHttp = true;
+          ntfy.tokenFile = "/run/secrets/alerting-ntfy-token";
+          # The suffix is optional.
+          watchedUnits = [
+            "noisy.service"
+            "flapping"
+          ];
+        };
+
+        backups = {
+          repository = "/var/lib/restic-repo";
+          repositoryFile = null;
+          passwordFile = "/etc/restic-test-password";
+          environmentFile = null;
+          initialize = true;
+          paths = [ "/var/backups/db" ];
+          prepare = {
+            postgresql = false;
+            sqliteBackups.app = "/var/lib/app/app.db";
+          };
+        };
+
+        # There is no configuration file, so wg-netns.service fails at each start.
+        vpnNetns = {
+          enable = true;
+          configFile = "/run/no-such-wg.conf";
+          addresses = [ "10.200.0.2/24" ];
+        };
+      };
+
+      environment.etc."restic-test-password".text = "test-only";
+      environment.systemPackages = [ pkgs.sqlite ];
+
+      # The test starts these units itself.
+      systemd.timers =
+        lib.genAttrs
+          [
+            "restic-backups-offsite"
+            "sanoid"
+            "tailscale-key-expiry-check"
+            "zfs-scrub"
+          ]
+          (_: {
+            wantedBy = lib.mkForce [ ];
+          });
+
+      systemd.services = {
+        mock-server = {
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            ExecStart = "${pkgs.python3}/bin/python3 ${mockServer}";
+            RuntimeDirectory = "mock";
+          };
+        };
+        noisy.script = ''
+          echo "journal-only-detail"
+          exit 1
+        '';
+        flapping.script = "exit 1";
+      };
+    };
+
+  testScript = ''
+    import json
+    import re
+    import time
+
+    start_all()
+    nas.wait_for_unit("multi-user.target")
+    nas.wait_for_unit("mock-server.service")
+    nas.wait_for_open_port(8099)
+
+    def requests(text=""):
+        lines = nas.succeed("cat /run/mock/requests 2>/dev/null || true").splitlines()
+        return [r for r in map(json.loads, lines) if text in r["path"] + r["body"]]
+
+    # Search here and not in the VM, where the search text would be in the arguments of a process.
+    def wait_for_request(text, count=1):
+        for _ in range(60):
+            found = requests(text)
+            if len(found) >= count:
+                break
+            time.sleep(1)
+        assert len(found) == count, f"Expected {count} requests with {text!r}, got: {found}"
+        return found[-1]
+
+    with subtest("Missing secrets do not fail the boot, and the journal has a warning"):
+        nas.wait_until_succeeds("systemctl is-failed wg-netns.service", timeout=60)
+        for name in ["ntfy-url", "ntfy-token", "dms-backup-url"]:
+            nas.wait_until_succeeds(
+                f"journalctl -p warning -u homelab-alerting-check | grep -F /run/secrets/alerting-{name}", timeout=30
+            )
+        nas.fail("systemctl list-units --failed --plain | grep -E 'homelab-(alert|dms)'")
+        assert requests() == []
+
+    # Make the secrets at runtime, so no store path can contain them.
+    topic, token, dms = nas.succeed("for i in 1 2 3; do tr -dc a-z0-9 </dev/urandom | head -c 24; echo; done").split()
+    nas.succeed(
+        "mkdir -p /run/secrets && cd /run/secrets && umask 077 && "
+        f"echo http://127.0.0.1:8099/{topic} >alerting-ntfy-url && echo {token} >alerting-ntfy-token && "
+        f"echo http://127.0.0.1:8099/{dms} >alerting-dms-backup-url"
+    )
+
+    with subtest("A failed unit sends an alert without its log"):
+        nas.fail("systemctl start noisy.service")
+        alert = wait_for_request("noisy.service")
+        assert alert["path"] == f"/{topic}", alert
+        assert alert["authorization"] == f"Bearer {token}", alert
+        assert "journal-only-detail" not in json.dumps(alert), alert
+        fields = r"Host: nas\nSource: systemd\nUnit: noisy\.service, result: exit-code\nPriority: high\nTime: [0-9TZ:-]+"
+        assert re.fullmatch(fields, alert["body"]), alert
+
+    with subtest("A failed VPN start sends an alert"):
+        nas.fail("systemctl start wg-netns.service")
+        wait_for_request("wg-netns.service")
+        assert "homelab-alert@" in nas.succeed("systemctl show -p OnFailure --value netns@vpn.service")
+
+    with subtest("A good backup sends a heartbeat, and a bad database sends only an alert"):
+        nas.succeed("mkdir -p /var/lib/app && sqlite3 /var/lib/app/app.db 'CREATE TABLE t (x); INSERT INTO t VALUES (1);'")
+        nas.succeed("systemctl start restic-backups-offsite.service")
+        wait_for_request(dms)
+        assert requests("restic-backups-offsite") == []
+        assert nas.succeed("systemctl show -p TimeoutStartUSec --value restic-backups-offsite").strip() == "6h"
+
+        nas.succeed("echo 'this is not a database, and it is long enough to read' >/var/lib/app/app.db")
+        nas.fail("systemctl start restic-backups-offsite.service")
+        wait_for_request("restic-backups-offsite.service")
+
+    with subtest("A backup that is stopped before it completes sends no heartbeat"):
+        nas.succeed("mkdir -p /run/systemd/system/restic-backups-offsite.service.d")
+        nas.succeed(
+            "printf '[Service]\\nExecStart=\\nExecStart=/run/current-system/sw/bin/sleep 600\\nExecStartPre=\\n' "
+            ">/run/systemd/system/restic-backups-offsite.service.d/hang.conf && systemctl daemon-reload"
+        )
+        nas.succeed("systemctl start --no-block restic-backups-offsite.service")
+        nas.wait_until_succeeds("systemctl show -p SubState --value restic-backups-offsite | grep -x start", timeout=30)
+        nas.succeed("systemctl stop restic-backups-offsite.service")
+        wait_for_request("restic-backups-offsite.service", 2)
+        assert len(requests(dms)) == 1, requests(dms)
+
+    with subtest("A real ZFS device fault sends an alert"):
+        zed_rc = nas.succeed("cat /etc/zfs/zed.d/zed.rc")
+        assert re.search(r'^ZED_EMAIL_PROG="?/nix/store/.*homelab-notify-zed"?$', zed_rc, re.M), zed_rc
+        assert re.search(r"^ZED_NOTIFY_VERBOSE=0$", zed_rc, re.M), zed_rc
+        nas.wait_for_unit("zfs-zed.service")
+        nas.succeed("truncate -s 128M /var/lib/disk-a /var/lib/disk-b")
+        nas.succeed("zpool create testpool mirror /var/lib/disk-a /var/lib/disk-b")
+        nas.succeed("zpool offline -f testpool /var/lib/disk-a")
+        alert = wait_for_request("testpool")
+        assert "Pool: testpool, event: statechange, device state: FAULTED" in alert["body"], alert
+        assert "disk-a" not in alert["body"], alert
+
+    with subtest("The smartd mail command sends an alert, and checks do not wake the disks"):
+        unit = nas.succeed("systemctl cat smartd.service")
+        conf_path = unit.split("--configfile=")[1].split()[0]
+        conf = nas.succeed(f"cat {conf_path}")
+        scan = next(line for line in conf.splitlines() if line.startswith("DEVICESCAN"))
+        assert "-n standby,q" in scan and "-M diminishing" in scan, scan
+        # The VM has no SMART disk, so only check that smartd accepts the configuration.
+        output = nas.execute(f"${pkgs.smartmontools}/sbin/smartd -q onecheck -c {conf_path} 2>&1")[1]
+        assert "syntax error" not in output.lower() and "DEVICESCAN" in output, output
+        command = scan.split("-M exec ")[1].split()[0]
+        nas.succeed(
+            "SMARTD_DEVICE=/dev/sdx SMARTD_DEVICETYPE=sat SMARTD_FAILTYPE=Health "
+            f"SMARTD_SUBJECT=subject SMARTD_FULLMESSAGE='serial WX-123' {command}"
+        )
+        alert = wait_for_request("/dev/sdx")
+        assert "failure: Health" in alert["body"] and "WX-123" not in alert["body"], alert
+
+    with subtest("Repeated failures of one unit are throttled"):
+        for _ in range(4):
+            nas.fail("systemctl start flapping.service")
+            # Let the alert finish, so the count shows the rate limit and not merged jobs.
+            nas.wait_until_fails("systemctl list-jobs | grep homelab-alert@flapping", timeout=30)
+            nas.succeed("sleep 1")
+        assert len(requests("flapping.service")) == 2, requests("flapping.service")
+        assert "start-limit-hit" in nas.succeed("systemctl show -p Result 'homelab-alert@flapping.service.service'")
+
+    with subtest("A temporary server error causes a new attempt"):
+        nas.succeed("echo 2 >/run/mock/failures")
+        nas.succeed("homelab-notify --test")
+        assert len(requests("Source: test")) == 3, requests("Source: test")
+
+    with subtest("A delivery that always fails reports an error"):
+        nas.succeed("echo 3 >/run/mock/failures")
+        status, output = nas.execute("homelab-notify --test 2>&1")
+        assert status != 0 and "HTTP status 500" in output and topic not in output, output
+
+    with subtest("Text and secret files cannot add curl directives or HTTP headers"):
+        text = "injection\\r\\nX-Injected: yes\\nurl = \"http://127.0.0.1:8099/other\"\\n@/etc/passwd"
+        nas.succeed(f"text=$(printf '{text}') && homelab-notify --source \"$text\" --title \"$text\" --tags \"$text\" --message \"$text\"")
+        alert = wait_for_request("injection")
+        assert alert["injected"] is None and "root:" not in alert["body"], alert
+        assert requests("/other")[0]["path"] == f"/{topic}", requests("/other")
+
+        nas.succeed(f"printf 'http://127.0.0.1:8099/{topic}\\noutput = /run/injected\\n' >/run/secrets/alerting-ntfy-url")
+        before = len(requests())
+        status, output = nas.execute("homelab-notify --test 2>&1")
+        assert status != 0 and topic not in output, output
+        assert len(requests()) == before
+        nas.fail("test -e /run/injected")
+
+    with subtest("The secrets are not in arguments, the journal, units, or their scripts"):
+        assert not any(r["secret_in_arguments"] for r in requests())
+        nas.succeed(f"printf '%s\\n' {topic} {token} {dms} >/run/patterns")
+        nas.fail("journalctl --no-pager | grep -qFf /run/patterns")
+        nas.fail("grep -rqFf /run/patterns /etc/systemd /run/systemd/system $(systemctl show -p ExecStart 'homelab-*' | grep -o '/nix/store/[^ ;]*' | sort -u)")
+  '';
+}

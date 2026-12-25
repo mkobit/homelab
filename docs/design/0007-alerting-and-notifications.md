@@ -1,6 +1,6 @@
 # ADR 0007: Failure alerting and notifications
 
-Status: **Accepted** (`homelab-fk3.6`).
+Status: **Accepted** (`homelab-fk3.6`). Built in `homelab-fk3.7`. Tests with the real accounts and disks are still necessary.
 
 ## Context
 
@@ -22,7 +22,8 @@ Healthchecks.io provides independent out-of-band email alerts if `ntfy.sh` or th
 
 Store runtime secrets in `sops-nix` files under `/run/secrets/`:
 - `/run/secrets/alerting-ntfy-url`: Target `ntfy.sh` topic URL (required when alerting is active).
-- `/run/secrets/alerting-ntfy-token`: Optional bearer token for authenticated topics.
+- `/run/secrets/alerting-ntfy-token`: Optional bearer token for authenticated topics. Set `homelab.alerting.ntfy.tokenFile` to use it.
+- `/run/secrets/alerting-dms-backup-url`: Healthchecks.io ping URL for the daily backup.
 
 Follow [modules/backups.nix](../../modules/backups.nix) for secret handling:
 - Consume secret file paths through NixOS options instead of declaring `sops.secrets.*` inside `modules/alerting.nix`.
@@ -33,6 +34,7 @@ Enforce strict transport and payload hygiene in `curl`:
 - Pass the URL and optional `Authorization` header via `stdin` using `curl --config -`, never via CLI arguments (`/proc/<pid>/cmdline`).
 - Enforce `--proto =https` by default; allow `=http,https` only when `homelab.alerting.allowInsecureHttp = true` in offline VM tests.
 - Pass `--silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 --max-time 15` and omit `--show-error` and `-v` so secret URLs never leak into `journald`.
+- Accept only one line with URL characters from the URL file, and only token characters from the token file, so a file cannot add `curl` directives. Pass all other text as cleaned arguments.
 - Retry transient failures up to 3 attempts with short backoff (`2s`, `5s`).
 - Omit raw `journalctl` tails from external `ntfy.sh` messages because `ntfy.sh` relays through APNs and FCM.
 - Send only host name, source, unit or device name, priority (`urgent`, `high`, `default`), exit result, and UTC timestamp under 4 KB.
@@ -43,8 +45,10 @@ Enforce strict transport and payload hygiene in `curl`:
 Implement alerting in `modules/alerting.nix` and export `nixosModules.alerting = ./modules/alerting.nix` in [flake.nix](../../flake.nix).
 Set `homelab.alerting.enable = true` by default on `hosts/nas`.
 Guard runtime units with `unitConfig.ConditionPathExists` on their secret files so unprovisioned hosts and `vm-smoke` never fail at boot.
+At each boot and deploy, `homelab-alerting-check.service` writes a journal warning for each missing secret file.
 
-Package one core dispatcher `homelab-notify` (`pkgs.writeShellApplication`) accepting `--source`, `--title`, `--priority`, `--tags`, `--message` (or `stdin`), and `--test` for post-deploy verification.
+Package one core dispatcher `homelab-notify` (`pkgs.writeShellApplication`) accepting `--source`, `--title`, `--priority`, `--tags`, `--message`, and `--test` for post-deploy verification.
+It does not read `stdin`, so a pipe cannot send a log to `ntfy.sh` by mistake.
 
 ### Systemd `OnFailure=`
 
@@ -52,34 +56,48 @@ Define `systemd.services."homelab-alert@"` with `Type = "oneshot"` and wire `onF
 Normalize unit names by stripping any `.service` suffix so NixOS does not create malformed `.service.service` units.
 Assert that `"homelab-alert@"` is not in `watchedUnits` to prevent recursive alert loops.
 
-Gate default `watchedUnits` on active modules so missing services never create phantom stub units:
+The module adds these `watchedUnits` when their modules are active, so missing services never create phantom stub units. Units that a host adds do not replace them:
 - `config.homelab.backups.enable or false` adds `"restic-backups-${config.homelab.backups.backupName}"`.
 - `config.services.sanoid.enable or false` adds `"sanoid"`.
 - `config.services.tailscale.enable or false` adds `"tailscale-key-expiry-check"`.
 - `config.services.zfs.autoScrub.enable or false` adds `"zfs-scrub"` (catches scrub command failures; ZED handles pool and scrub health events).
+- `config.homelab.vpnNetns.enable or false` adds `"netns@<namespace>"` and `"wg-netns"`.
+- An active leak check adds `"vpn-ip-leak-check"`.
 
-Set a bounded `TimeoutStartSec` (such as `"6h"`) on the `restic` backup service so hung backup jobs fail and trigger alerting.
+The VPN has three different end states:
+
+| Event | Unit state | Alert |
+| :--- | :--- | :--- |
+| The VPN cannot start: no configuration file, or no handshake in the time limit | `wg-netns` is `failed` | Yes |
+| The tunnel is up, but its connection stops | `wg-netns` stays `active`, and the next leak check is `failed` | Yes, in approximately 15 minutes |
+| `systemctl stop`, or a stop of the namespace unit | `wg-netns` is `inactive` | No, because `OnFailure=` ignores a normal stop. The leak check does not run. The kill switch still blocks torrent traffic. |
+
+The leak check has `PartOf=wg-netns.service` and `SuccessExitStatus=SIGTERM`, so a VPN stop during a check does not give a false alert.
+
+Set a bounded `TimeoutStartSec` (such as `"6h"`) on the `restic` backup service so hung backup jobs fail and trigger alerting. A large first upload can need a higher value on the host.
 
 ### ZFS ZED (`services.zfs.zed`)
 
-Provide a thin adapter `homelab-notify-zed` that reads `ZEVENT_*` environment variables and `stdin` and calls `homelab-notify`.
+Provide a thin adapter `homelab-notify-zed` that reads `ZEVENT_*` environment variables, discards `stdin`, and calls `homelab-notify`. The mail text contains device paths with serial numbers.
 Configure `services.zfs.zed`:
 - Set `services.zfs.zed.enableMail = false` so ZED uses the custom mailer without a local MTA.
-- Set `ZED_EMAIL_ADDR = "root"`, `ZED_EMAIL_PROG = "${homelabNotifyZed}/bin/homelab-notify-zed"`, and `ZED_EMAIL_OPTS = "@ADDRESS@ @SUBJECT@"`.
+- Set `ZED_EMAIL_ADDR = "root"`, `ZED_EMAIL_PROG = "${homelabNotifyZed}/bin/homelab-notify-zed"`, and `ZED_EMAIL_OPTS = "@ADDRESS@"`. ZED runs these options with `eval`, so do not add `@SUBJECT@`, which contains the pool name.
 - Set `ZED_NOTIFY_VERBOSE = false` (notify on errors and degraded state only) and `ZED_NOTIFY_INTERVAL_SECS = 3600`.
 
 ### `smartd` (`services.smartd.notifications.mail`)
 
-Provide a thin adapter `homelab-notify-smartd` that reads `SMARTD_DEVICE`, `SMARTD_FAILTYPE`, and `SMARTD_SUBJECT` and calls `homelab-notify`.
+Provide a thin adapter `homelab-notify-smartd` that reads `SMARTD_DEVICE` and `SMARTD_FAILTYPE`, discards `stdin`, and calls `homelab-notify`.
 Set `services.smartd.notifications.mail` with `enable = true`, `recipient = "root"`, and `mailer = "${homelabNotifySmartd}/bin/homelab-notify-smartd"`.
 Preserve `-n standby,q` in [hosts/nas/default.nix](../../hosts/nas/default.nix) so routine checks do not wake spun-down HDDs.
 
 ### Storm protection
 
 Rely on native rate-limiting controls instead of a custom `/run/homelab-alerting/` cooldown state machine:
-- Set `StartLimitIntervalSec = "15m"` and `StartLimitBurst = 2` on `homelab-alert@.service` so systemd throttles repeat alerts per unit instance.
+- Set `startLimitIntervalSec = 900` (NixOS accepts only seconds) and `startLimitBurst = 2` on `homelab-alert@.service` so systemd throttles repeat alerts per unit instance.
 - Set `ZED_NOTIFY_INTERVAL_SECS = 3600` on ZFS ZED.
-- Configure `-M diminishing` on `smartd`.
+- Configure `-M diminishing` on `smartd` in [hosts/nas/default.nix](../../hosts/nas/default.nix). A value from the alerting module would replace the default `-a` on other hosts.
+
+A check that fails at each run still sends an alert at each run. For the leak check, this is each 15 minutes.
 
 ### NUT UPS contract (deferred post-procurement)
 
@@ -96,7 +114,7 @@ Use Healthchecks.io free tier with one secret file (`/run/secrets/alerting-dms-b
 Defer a separate hourly host liveness DMS timer until operational data shows 36-hour outage detection is too slow.
 The daily backup DMS already detects host death, power loss, internet outages, and silent backup hangs without extra secrets, wakeups, or ISP-blip noise.
 
-Wire `homelab-dms-backup.service` using `systemd.services."restic-backups-${backupName}".unitConfig.OnSuccess = [ "homelab-dms-backup.service" ]`.
+Wire `homelab-dms-backup.service` using `systemd.services."restic-backups-${backupName}".onSuccess = [ "homelab-dms-backup.service" ]`.
 Do not place the ping in `backupCleanupCommand` (`ExecStopPost`), which runs on failed backups, or in `ExecStartPost`, which fails a completed backup if Healthchecks.io is unreachable.
 Gate `homelab-dms-backup.service` with `ConditionPathExists = cfg.dms.backupUrlFile`.
 When disabling `homelab.backups.enable`, pause the external Healthchecks.io check to avoid false alarms.
@@ -109,14 +127,17 @@ Any future metric-threshold alerts (such as ZFS pool capacity above 80%) belong 
 
 ## Verification contract (`tests/vm-alerting.nix`)
 
-Export `checks.${system}.vm-alerting` in [flake.nix](../../flake.nix) using ephemeral `sops` fixtures matching [tests/vm-backup-restore.nix](../../tests/vm-backup-restore.nix), `homelab.alerting.allowInsecureHttp = true`, and a local Python HTTP mock server on `127.0.0.1`.
+Export `checks.${system}.vm-alerting` in [flake.nix](../../flake.nix) using the real NAS host configuration, secret files made at runtime, `homelab.alerting.allowInsecureHttp = true`, and a local Python HTTP mock server on `127.0.0.1`.
 Verify six behaviors in the offline VM suite:
 1. A failing watched unit triggers `OnFailure=` and delivers an `ntfy` `POST` containing the unit name without raw journal secrets.
 2. Backup unit success triggers `OnSuccess=` and delivers a DMS ping, while backup unit failure triggers `OnFailure=` and sends zero DMS pings.
 3. `/etc/zfs/zed.d/zed.rc` sets `ZED_EMAIL_PROG` and `ZED_NOTIFY_VERBOSE=0`, and invoking `homelab-notify-zed` delivers an `ntfy` `POST`.
 4. `smartd` configuration includes `-M exec` while keeping `-n standby,q`, and invoking `homelab-notify-smartd` delivers an `ntfy` `POST`.
 5. `StartLimitBurst` throttles repeated rapid failures on the same watched unit.
-6. Zero secret URLs or tokens appear in `/nix/store`, generated systemd units, or `journald`.
+6. Zero secret URLs or tokens appear in process arguments, generated systemd units and their scripts, or `journald`. Evaluation rejects `/nix/store` secret paths.
+
+The suite also checks a real backup with a damaged database, a backup that is stopped, a real ZFS device fault, missing secrets at boot, disabled alerting, retries, and injected text.
+[vm-torrent-vpn.nix](../../tests/vm-torrent-vpn.nix) checks the VPN alerts and a VPN stop during a leak check.
 
 ## Human approval gate (`homelab-fk3.6`)
 

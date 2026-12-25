@@ -1,9 +1,10 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
 {
   imports = [
     ./hardware.nix
     ./storage.nix
+    ../../modules/alerting.nix
     ../../modules/backups.nix
     ../../modules/bazarr.nix
     ../../modules/jellyfin.nix
@@ -28,10 +29,16 @@
   services.zfs.autoScrub.enable = true;
 
   # SMART monitoring: -n standby avoids waking spun-down HDDs for routine checks.
+  # -M diminishing repeats a disk alert after 1, 2, 4, ... days. It needs a notification method.
   services.smartd = {
     enable = true;
-    defaults.autodetected = "-a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)";
+    defaults.autodetected =
+      "-a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)"
+      + lib.optionalString config.homelab.alerting.enable " -M diminishing";
   };
+
+  # Failure alerts (ADR 0007). Without the secret files, the host only logs a warning.
+  homelab.alerting.enable = lib.mkDefault true;
 
   # OCI container runtime (ADR 0001).
   virtualisation.podman = {
