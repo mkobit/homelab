@@ -138,11 +138,18 @@ pkgs.testers.runNixOSTest {
             RuntimeDirectory = "mock";
           };
         };
-        noisy.script = ''
-          echo "journal-only-detail"
-          exit 1
-        '';
-        flapping.script = "exit 1";
+        # With oneshot, "systemctl start" waits for the result.
+        noisy = {
+          serviceConfig.Type = "oneshot";
+          script = ''
+            echo "journal-only-detail"
+            exit 1
+          '';
+        };
+        flapping = {
+          serviceConfig.Type = "oneshot";
+          script = "exit 1";
+        };
       };
     };
 
