@@ -17,7 +17,7 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0011](0011-ebooks-and-audiobooks.md) | Ebooks and audiobooks | Accepted | `BR-01`–`BR-07` |
 | [0012](0012-home-assistant.md) | Home Assistant deployment, LAN/IoT isolation, and backup architecture | Proposed | `BR-01`–`BR-07` |
 | [0013](0013-supply-chain-security.md) | Supply-chain security, pinning, and update policy | Accepted | `BR-01`–`BR-07` |
-| [0014](0014-torrent-control-plane-tcp-bridge.md) | Loopback TCP bridge for torrent and `*arr` control plane | Proposed | `BR-01`–`BR-03` |
+| [0014](0014-torrent-control-plane-tcp-bridge.md) | Loopback TCP bridge for torrent and `*arr` control plane | Accepted | `BR-01`–`BR-03` |
 | [0015](0015-deploy-and-rollback.md) | Manual NAS deployment and rollback | Proposed | `BR-01`, `BR-03`, `BR-04` |
 
 ## Related guides

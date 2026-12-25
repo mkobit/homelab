@@ -31,5 +31,5 @@ The home system runs private apps and keeps media and other data under the owner
 
 - [Project goal and business rules](../../AGENTS.md#project-overview)
 - [Private networking](0003-networking-and-access.md), [network security and access zones](0005-network-security-verification.md), and [current tailnet policy](../../config/tailscale/policy.hujson)
-- [Proposed torrent control path](0014-torrent-control-plane-tcp-bridge.md) and [music design](0010-music-spotify-and-ai-curation.md)
+- [Torrent control path](0014-torrent-control-plane-tcp-bridge.md) and [music design](0010-music-spotify-and-ai-curation.md)
 - [Backup and volume design](0004-backups-and-volume-isolation.md), [module architecture](0006-agentic-workflow-ci-and-module-architecture.md), and [hardware acceptance checklist](../hardware-worksheet.md)
