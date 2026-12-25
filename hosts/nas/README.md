@@ -27,6 +27,7 @@ This directory composes the service modules into the base NAS host. It keeps har
 - With the UPS enabled, a udev rule and the NUT services manage the USB device. [hosts/nas/hardware.nix:services.udev.extraRules]
 - With OpenRGB enabled, a one-shot service writes to the LED hardware. [hosts/nas/hardware.nix:openrgb-off]
 - The host imports the backup module, which is enabled by default. The repository declares no `restic` secrets, so the operator must supply the files under `/run/secrets`. [modules/backups.nix:passwordFile]
+- The host imports Navidrome, which is off by default. [modules/navidrome.nix:options.homelab.navidrome]
 
 ## Verification
 

@@ -100,20 +100,55 @@ let
     runtimeInputs = [
       pkgs.coreutils
       postgresPkg
+      pkgs.sqlite
       pkgs.systemd
     ];
-    # restic-prepare.sh runs its arguments after the dump and before it restarts the service.
     text = ''
-      export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
-      export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
-      export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
-      export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
-
-      ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${
-        lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript)
-      }
-    '';
+      # Dumps contain password data, so only root can read new files.
+      umask 077
+      mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
+    ''
+    + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
+    + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
   };
+
+  stageCommand = lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript);
+
+  # The .backup command is safe while the application writes to the database.
+  sqliteDump =
+    name: dbFile:
+    let
+      dumpFile = "${cfg.prepare.dumpDir}/${name}.db";
+    in
+    ''
+      db_file=${lib.escapeShellArg dbFile}
+      dump_file=${lib.escapeShellArg dumpFile}
+      if [[ -s "$db_file" ]]; then
+        rm -f "$dump_file.part"
+        if ! sqlite3 -bail "$db_file" ".timeout 10000" ".backup '$dump_file.part'" ||
+          [[ ! -s "$dump_file.part" || "$(sqlite3 "$dump_file.part" "PRAGMA integrity_check;")" != "ok" ]]; then
+          echo "ERROR: The SQLite dump failed or is damaged: $db_file" >&2
+          rm -f "$dump_file.part"
+          exit 1
+        fi
+        mv -f "$dump_file.part" "$dump_file"
+      elif [[ -e "$db_file" || -e "$dump_file" ]]; then
+        echo "ERROR: The SQLite database is empty or missing: $db_file. The backup stopped and kept the last dump, if there is one: $dump_file" >&2
+        exit 1
+      else
+        echo "WARNING: There is no SQLite database yet, so there is nothing to dump: $db_file" >&2
+      fi
+    '';
+
+  # restic-prepare.sh runs its arguments after the dump and before it restarts the service.
+  postgresDumpAndStage = ''
+    export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
+    export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
+    export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
+    export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
+
+    ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${stageCommand}
+  '';
 in
 {
   options.homelab.backups = {
@@ -194,6 +229,10 @@ in
         "**/thumbs/**"
         "**/encoded-video"
         "**/encoded-video/**"
+        # The dump in prepare.dumpDir replaces the live database, so do not match navidrome.db alone.
+        "**/navidrome/navidrome.db*"
+        "**/navidrome/cache"
+        "**/navidrome/cache/**"
       ];
       description = "Paths excluded from offsite backup (BR-05, ADR 0004).";
     };
@@ -220,7 +259,22 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Run atomic pg_dump and optional ZFS snapshot staging before backup.";
+        description = "Run the database dumps and optional ZFS snapshot staging before backup.";
+      };
+
+      postgresql = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Stop appService and dump dbName. Set to false only on a host without Immich, because the prepare step fails when the service or database does not exist.";
+      };
+
+      sqliteBackups = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = {
+          navidrome = "/var/lib/navidrome/navidrome.db";
+        };
+        description = "Live SQLite database files. Each one is dumped to <name>.db in dumpDir and checked before the backup. A database that never existed gives a warning. An empty database, or a missing one that has a dump, stops the backup. After an intentional reset, or when you retire the service, delete the old dump.";
       };
 
       appService = lib.mkOption {
@@ -262,6 +316,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.backups.prepare.sqliteBackups = lib.mkIf (config.homelab.navidrome.enable or false) {
+      navidrome = "${config.homelab.navidrome.dataDir}/navidrome.db";
+    };
+
     # Omit pruneOpts for append-only B2 Object Lock safety (ADR 0004, BR-06).
     services.restic.backups.${cfg.backupName} = {
       inherit (cfg)
