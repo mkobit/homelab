@@ -4,6 +4,7 @@
   "automerge": false,
   "platformAutomerge": false,
   "semanticCommits": "enabled",
+  "prHourlyLimit": 0,
   "prConcurrentLimit": 4,
   "minimumReleaseAge": "21 days",
   "internalChecksFilter": "strict",
@@ -67,9 +68,10 @@
       "automerge": false
     },
     {
-      "description": "Flake inputs are manual. Git refs give no release timestamps.",
+      "description": "Flake inputs are manual. Git refs give no release timestamps. Renovate processes flake.lock last, so open PRs must not block it.",
       "matchManagers": ["nix"],
       "groupName": "nix flake inputs",
+      "prConcurrentLimit": 0,
       "semanticCommitType": "build",
       "minimumReleaseAge": null,
       "automerge": false

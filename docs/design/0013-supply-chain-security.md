@@ -137,6 +137,10 @@ For these registries Renovate uses `minimumReleaseAgeBehaviour: "timestamp-optio
 This includes the Renovate image.
 `flake.lock` maintenance has no cooldown.
 
+Renovate makes at most two PRs per hour by default and processes `flake.lock` maintenance last.
+With one run per week, other PRs can block it every time.
+Thus `prHourlyLimit` is `0`, and the limit of four open PRs does not apply to flake inputs or `flake.lock`.
+
 Renovate does not use GitHub Dependabot alerts.
 The owner does not want a second update system, so security fixes follow the normal cooldown.
 Handle urgent CVEs in these files through a manual PR.
