@@ -1,4 +1,4 @@
-# ADR 0004: Volume isolation, alerting, and 3-2-1 backup architecture
+# ADR 0004: Volume isolation, alerting, and offsite backup architecture
 
 Status: **Accepted** (`homelab-xf8.5`)
 
@@ -6,6 +6,16 @@ Status: **Accepted** (`homelab-xf8.5`)
 
 `BR-04`–`BR-07` require power-loss-resilient local storage, data-only offsite backups (photos, documents, music, database dumps, IaC; no OS or replaceable movies/TV), storage-tier-safe operations, and periodic partial restore drills (~100 MB sample + DB dump).
 Storage pool topology (2-drive mirror or multi-drive ZFS layout) remains flexible until post-Christmas procurement.
+
+## Backup copies
+
+There are two copies of the irreplaceable data:
+
+1. The primary ZFS pool on the NAS.
+2. One offsite `restic` repository.
+
+This is not a 3-2-1 design, because there is no third independent copy. The owner accepted this (`homelab-fk3.11`).
+ZFS snapshots and mirror disks are in the primary pool. They are not independent copies, because loss of the pool or the NAS also removes them.
 
 ## Volume and backup separation
 
