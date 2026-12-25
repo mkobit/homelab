@@ -27,6 +27,14 @@ Each service mounts only its own domain path/dataset so containers cannot read o
    - Run `pg_dump -Fc` (`set -euo pipefail`) to a `.part` file, verify with `pg_restore --list`, and atomically `mv` on exit `0`.
    - Take the ZFS snapshot and bind-mount snapshots to a fixed staging path (`/run/restic-view/...`) so `restic` `--parent` matching works across runs.
    - Restart `immich-server` in an `EXIT` trap before WAN upload begins.
+     The trap also restarts it when the dump, the snapshot, or the mount fails. The backup does not run after such a failure.
+2. Back up the staged snapshot, not the live files:
+   - `homelab.backups.prepare.zfsDatasets` selects the datasets. The default is empty, and `restic` then reads the live files, which can be newer than the dump.
+   - The default `homelab.backups.paths` replaces the live path of each staged dataset with its staged path. If you override `paths`, include each staged path. An assertion checks this.
+   - Set `PrivateTmp = false` on the `restic` unit when datasets are staged. With `PrivateTmp`, each `systemd` command has its own mount namespace, and `restic` cannot see the snapshot mounts.
+   - After the backup, unmount the staging paths and destroy the `@restic-staging` snapshots.
+3. Restore staged files from their staged path. `tank/photos/a.jpg` is `/run/restic-view/photos/a.jpg` in the `restic` snapshot.
+   For the `BR-07` drill, set `SAMPLE_INCLUDE_PATH` to the staged path. Restore to a separate target directory, and then copy the files to the dataset.
 
 ## Offsite backup format, blast radius, and alerting
 
