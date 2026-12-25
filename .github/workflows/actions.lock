@@ -9,6 +9,9 @@ workflows:
     '.github/workflows/deploy-tests.yml':
         - 'actions/checkout@v7.0.1'
         - 'cachix/install-nix-action@v31'
+    '.github/workflows/image-scan.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'cachix/install-nix-action@v31'
     '.github/workflows/nix-check.yml':
         - 'actions/checkout@v7.0.1'
         - 'cachix/install-nix-action@v31'

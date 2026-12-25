@@ -1,0 +1,106 @@
+name: Image vulnerability scan
+
+# Advisory (ADR 0013): vulnerabilities never fail a job.
+# A failed job means that the scan did not run, so there is no result for that image.
+on:
+  pull_request:
+    paths:
+      - config/images.json
+      - .github/workflows/image-scan.yml
+  schedule:
+    - cron: "17 10 * * 1" # Monday morning UTC, after Renovate
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  images:
+    name: List images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      names: ${{ steps.list.outputs.names }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List the image names
+        id: list
+        run: |
+          set -euo pipefail
+          names="$(jq -ce 'keys | select(length > 0)' config/images.json)"
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  scan:
+    name: Scan ${{ matrix.image }}
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.names) }}
+    env:
+      IMAGE_NAME: ${{ matrix.image }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            flake-registry =
+            access-tokens = github.com=${{ github.token }}
+
+      # Trivy exits with 0 when it finds vulnerabilities, and with an error when it cannot scan.
+      - name: Scan the pinned image
+        run: |
+          set -euo pipefail
+          ref="$(jq -er '.[env.IMAGE_NAME]' config/images.json)"
+          nix run --inputs-from . nixpkgs#trivy -- image \
+            --image-src remote --platform linux/amd64 --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --format json --output "$RUNNER_TEMP/scan.json" "$ref"
+
+      - name: Write the summary
+        run: |
+          set -euo pipefail
+          jq -r '
+            [.Results[]? | (if .Class == "os-pkgs" then "OS packages" else .Target end) as $target | .Vulnerabilities[]? | . + {$target}] as $found
+            | ([$found[] | select(.Severity == "CRITICAL")] | length) as $critical
+            | "## \(env.IMAGE_NAME)",
+              "",
+              "`\(.ArtifactName)`",
+              "",
+              "Operating system: \(.Metadata.OS | if . then "\(.Family) \(.Name)" else "**not detected**" end).",
+              "Vulnerabilities with a fix: **\($critical) critical, \(($found | length) - $critical) high**.",
+              if $found == [] then empty else
+                "",
+                "| Severity | Vulnerability | Package | Installed | Fixed in | Found in |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+                ($found | sort_by(.Severity, .PkgName, .VulnerabilityID)[]
+                  | [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, .FixedVersion, .target]
+                  | map(gsub("[|`\n]"; " ") | "`\(.)`") | "| \(join(" | ")) |")
+              end
+          ' "$RUNNER_TEMP/scan.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Report that the scan did not run
+        if: failure()
+        run: |
+          printf '## %s\n\n**Not scanned.** This is not a clean result. Read the job log.\n' \
+            "$IMAGE_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::No scan result for $IMAGE_NAME. This is not a clean result."
