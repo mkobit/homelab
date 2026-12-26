@@ -1,6 +1,6 @@
 # ADR 0016: One network for each app
 
-- Status: Proposed (`homelab-jmk`)
+- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Not built.
 - Related rules: `BR-01`, `BR-02`
 - Related ADRs: [ADR 0005](0005-network-security-verification.md), [ADR 0009](0009-immich-photos.md), [ADR 0014](0014-torrent-control-plane-tcp-bridge.md)
 
@@ -138,6 +138,6 @@ Each step is one issue, and each needs an independent security review.
 
 Do steps 1 to 3 before more apps are enabled.
 
-## Choice for the owner
+## Owner decision
 
-Approve one bridge for each app, with host sockets for the paths in the table. The alternative is one bridge for each pair: it has no proxies, but it opens all ports in both directions between the two apps.
+On 2026-12-25 the owner approved one bridge for each app, with host sockets for the paths in the table. The alternative was one bridge for each pair: it has no proxies, but it opens all ports in both directions between the two apps.
