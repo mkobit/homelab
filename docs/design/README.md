@@ -19,6 +19,7 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 | [0013](0013-supply-chain-security.md) | Supply-chain security, pinning, and update policy | Accepted | `BR-01`–`BR-07` |
 | [0014](0014-torrent-control-plane-tcp-bridge.md) | Loopback TCP bridge for torrent and `*arr` control plane | Accepted | `BR-01`–`BR-03` |
 | [0015](0015-deploy-and-rollback.md) | Manual NAS deployment and rollback | Proposed | `BR-01`, `BR-03`, `BR-04` |
+| [0016](0016-app-network-isolation.md) | One network for each app | Accepted | `BR-01`, `BR-02` |
 | [0017](0017-single-sign-in.md) | Single sign-in for household and administrator apps | Proposed | `BR-01`–`BR-03` |
 
 ## Related guides
