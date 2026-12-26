@@ -3,6 +3,8 @@
   firewallModule,
   vpnNetnsModule,
   torrentStackModule,
+  tailscaleSidecarModule,
+  bazarrModule,
 }:
 
 let
@@ -24,6 +26,8 @@ let
         firewallModule
         vpnNetnsModule
         torrentStackModule
+        tailscaleSidecarModule
+        bazarrModule
       ];
 
       homelab = {
@@ -32,6 +36,11 @@ let
           autoStart = false;
           configFile = "/run/fixture-wg.conf";
           addresses = [ "10.200.0.2/24" ];
+        };
+
+        bazarr = {
+          enable = true;
+          tailscaleSidecar.enable = false;
         };
 
         torrentStack = {
@@ -63,6 +72,7 @@ let
             "lidarr"
             "qbittorrent"
             "prowlarr"
+            "bazarr"
           ]
           (_: {
             autoStart = false;
@@ -116,6 +126,8 @@ pkgs.testers.runNixOSTest {
     # The full list of paths between apps (ADR 0016).
     assert
       pathSockets == [
+        "app-path-bazarr-radarr"
+        "app-path-bazarr-sonarr"
         "app-path-lidarr-prowlarr"
         "app-path-lidarr-qbittorrent"
         "app-path-prowlarr-lidarr"
@@ -141,6 +153,7 @@ pkgs.testers.runNixOSTest {
         "sonarr"
         "lidarr"
       ];
+    assert containers.bazarr.networks == [ "app-bazarr" ];
     assert builtins.elem "--network=ns:/run/netns/vpn" qbittorrent.extraOptions;
     assert
       qbittorrent.volumes == [
@@ -155,6 +168,7 @@ pkgs.testers.runNixOSTest {
 
       nas.succeed("systemctl start podman-prowlarr")
       nas.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9696/ping", timeout=60)
+      nas.succeed("systemctl start podman-bazarr")
 
       ports = {"radarr": 7878, "sonarr": 8989, "lidarr": 8686}
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
@@ -165,6 +179,11 @@ pkgs.testers.runNixOSTest {
               nas.succeed(f"podman exec {service} httpd -p {ports[service]} -h /data/{library}")
               nas.succeed(f"curl -sf --max-time 5 http://127.0.0.1:{ports[service]}/private")
               nas.succeed(f"podman exec prowlarr wget -q -T 5 -O - http://{service}:{ports[service]}/private")
+              from_bazarr = f"podman exec bazarr wget -q -T 5 -O - http://{service}:{ports[service]}/private"
+              if service == "lidarr":
+                  nas.fail(from_bazarr)
+              else:
+                  nas.succeed(from_bazarr)
               container = f"podman exec --user 1000:1000 {service}"
               nas.succeed(
                   f"{container} cp /data/downloads/source /data/{library}/imported"

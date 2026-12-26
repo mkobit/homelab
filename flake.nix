@@ -236,6 +236,8 @@
           firewallModule = ./modules/firewall.nix;
           vpnNetnsModule = ./modules/vpn-netns.nix;
           torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          bazarrModule = ./modules/bazarr.nix;
         };
 
         vm-torrent-vpn = import ./tests/vm-torrent-vpn.nix {

@@ -23,6 +23,8 @@ let
     normCandidate == normRoot || lib.hasPrefix "${normRoot}/" normCandidate;
 in
 {
+  imports = [ ./app-networks.nix ];
+
   options.homelab.bazarr = {
     enable = lib.mkEnableOption "Bazarr automatic English subtitle enrichment OCI container";
 
@@ -150,14 +152,6 @@ in
       }
       {
         assertion =
-          !(
-            (config.homelab.torrentStack.enable or false)
-            && (config.homelab.torrentStack.bazarr.enable or false)
-          );
-        message = "Disable homelab.torrentStack.bazarr.enable when homelab.bazarr.enable is true to avoid containers.bazarr collision.";
-      }
-      {
-        assertion =
           !(config.homelab.backups.enable or false)
           || !(builtins.any (
             p:
@@ -169,6 +163,13 @@ in
         message = "homelab.backups.paths must not include Bazarr config or replaceable media/subtitle roots (BR-05).";
       }
     ];
+
+    homelab.appNetworks.apps.bazarr = {
+      number = 107;
+      inherit (cfg) port;
+      # Subtitle sites.
+      internet = true;
+    };
 
     systemd.tmpfiles.rules = [
       "d ${cfg.configDir} 0750 ${toString cfg.puid} ${toString cfg.pgid} -"

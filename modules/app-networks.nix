@@ -68,9 +68,6 @@ let
       lib.length flags == 1 && lib.all isNamespace flags
     else
       lib.all isOtherNetwork container.networks && flags == [ ];
-
-  # Remove this exception when Bazarr has its own network (homelab-5if).
-  defaultNetworkAllowed = [ "bazarr" ];
 in
 {
   imports = [ ./firewall.nix ];
@@ -123,7 +120,18 @@ in
             source = manager;
             destination = "qbittorrent";
           }
-        ]) managers;
+        ]) managers
+        # Bazarr reads the libraries and opens an event connection.
+        ++ [
+          {
+            source = "bazarr";
+            destination = "radarr";
+          }
+          {
+            source = "bazarr";
+            destination = "sonarr";
+          }
+        ];
       description = "The only connections between apps, from the source to the web UI port of the destination. A path to or from a disabled app has no effect.";
       type = lib.types.listOf (
         lib.types.submodule {
@@ -162,7 +170,7 @@ in
       }
     ]
     ++ lib.mapAttrsToList (name: container: {
-      assertion = lib.elem name defaultNetworkAllowed || hasOwnNetwork name container;
+      assertion = hasOwnNetwork name container;
       message = "The container ${name} needs its own network, and no other network option. Add it to homelab.appNetworks.apps (ADR 0016).";
     }) config.virtualisation.oci-containers.containers;
 

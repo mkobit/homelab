@@ -26,13 +26,12 @@ let
       description,
       defaultImage,
       defaultPort,
-      defaultEnable ? true,
       extra ? { },
     }:
     {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = defaultEnable;
+        default = true;
         description = "Enable ${description}.";
       };
 
@@ -85,8 +84,7 @@ let
     ++ lib.optionals cfg.prowlarr.enable cfg.prowlarr.environmentFiles
     ++ lib.optionals cfg.radarr.enable cfg.radarr.environmentFiles
     ++ lib.optionals cfg.sonarr.enable cfg.sonarr.environmentFiles
-    ++ lib.optionals cfg.lidarr.enable cfg.lidarr.environmentFiles
-    ++ lib.optionals cfg.bazarr.enable cfg.bazarr.environmentFiles;
+    ++ lib.optionals cfg.lidarr.enable cfg.lidarr.environmentFiles;
 
   mkArrContainer =
     name: svcCfg: mediaSubdir:
@@ -237,13 +235,6 @@ in
       defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
     };
-
-    bazarr = mkServiceOptions {
-      description = "the legacy torrent stack Bazarr subtitle manager (prefer homelab.bazarr)";
-      defaultImage = ociImage.catalog.bazarr;
-      defaultPort = 6767;
-      defaultEnable = false;
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -342,8 +333,7 @@ in
           }
           // mkArrContainer "radarr" cfg.radarr "movies"
           // mkArrContainer "sonarr" cfg.sonarr "tv"
-          // mkArrContainer "lidarr" cfg.lidarr "music"
-          // mkArrContainer "bazarr" cfg.bazarr "subtitles";
+          // mkArrContainer "lidarr" cfg.lidarr "music";
       };
     };
 
