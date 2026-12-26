@@ -4,6 +4,7 @@
   firewallModule ? ../modules/firewall.nix,
   vpnNetnsModule ? ../modules/vpn-netns.nix,
   torrentStackModule ? ../modules/torrent-stack.nix,
+  alertingModule ? ../modules/alerting.nix,
 }:
 
 let
@@ -28,6 +29,7 @@ pkgs.testers.runNixOSTest {
           firewallModule
           vpnNetnsModule
           torrentStackModule
+          alertingModule
         ];
 
         virtualisation.vlans = [
@@ -43,6 +45,9 @@ pkgs.testers.runNixOSTest {
         ];
 
         homelab = {
+          # There are no secret files, so the alert units do nothing.
+          alerting.enable = true;
+
           firewall = {
             lanInterfaces = [ "eth1" ];
             wanInterfaces = [ "eth2" ];
@@ -204,10 +209,13 @@ pkgs.testers.runNixOSTest {
     )
 
     ip_echo_server = """
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/slow":
+                time.sleep(600)
             if self.path == "/same-ip":
                 body = b"192.168.2.2\\n"
             else:
@@ -221,7 +229,7 @@ pkgs.testers.runNixOSTest {
         def log_message(self, format, *args):
             pass
 
-    HTTPServer(("", 8081), Handler).serve_forever()
+    ThreadingHTTPServer(("", 8081), Handler).serve_forever()
     """
     import textwrap
     ip_echo_server = textwrap.dedent(ip_echo_server).lstrip()
@@ -342,8 +350,37 @@ pkgs.testers.runNixOSTest {
         v6_addrs = nas.succeed("ip -n vpn -6 addr show").strip()
         assert v6_addrs == "", f"Expected zero IPv6 addresses in netns/vpn, got: {v6_addrs!r}"
 
+    def run_check_with(url):
+        nas.succeed(
+            "mkdir -p /run/systemd/system/vpn-ip-leak-check.service.d && "
+            f"printf '[Service]\nEnvironment=IP_CHECK_URL={url}\n' "
+            ">/run/systemd/system/vpn-ip-leak-check.service.d/url.conf && systemctl daemon-reload"
+        )
+
     with subtest("Leak-check passes when WG is up and exit IP differs from host ISP IP"):
         nas.succeed("systemctl start vpn-ip-leak-check.service")
+
+    with subtest("The VPN units and the leak check send alerts when they fail"):
+        for unit in ["netns@vpn", "wg-netns", "vpn-ip-leak-check"]:
+            on_failure = nas.succeed(f"systemctl show -p OnFailure --value {unit}.service").strip()
+            assert on_failure == f"homelab-alert@{unit}.service.service", on_failure
+
+    with subtest("A failed leak check fails its unit"):
+        run_check_with("http://192.168.2.1:8081/same-ip")
+        nas.fail("systemctl start vpn-ip-leak-check.service")
+        nas.succeed("systemctl is-failed vpn-ip-leak-check.service")
+        nas.succeed("systemctl reset-failed vpn-ip-leak-check.service")
+
+    with subtest("A VPN stop during a leak check is not a failure"):
+        run_check_with("http://192.168.2.1:8081/slow")
+        nas.succeed("systemctl start --no-block vpn-ip-leak-check.service")
+        nas.wait_until_succeeds(f"ss -Htn state established dst {peer_wan_ip}:8081 | grep -q .", timeout=30)
+        nas.succeed("timeout 8 systemctl stop wg-netns.service")
+        nas.fail("ip -n vpn link show dev wg0")
+        state = nas.succeed("systemctl show -p ActiveState -p Result vpn-ip-leak-check.service").split()
+        assert sorted(state) == ["ActiveState=inactive", "Result=success"], state
+        nas.succeed("rm -r /run/systemd/system/vpn-ip-leak-check.service.d && systemctl daemon-reload")
+        nas.succeed("systemctl start wg-netns.service")
 
     with subtest("Leak-check fails on ISP IP match"):
         status, out = nas.execute(
