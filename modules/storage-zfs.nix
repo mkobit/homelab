@@ -48,6 +48,17 @@ in
     };
   };
 
+  # The datasets have no fileSystems entries, so NixOS imports the pool only if it is in this list.
+  # An operator creates the pool and then sets the mount point (docs/hardware-worksheet.md).
+  boot.zfs.extraPools = lib.mkIf (cfg.dataPoolMountpoint != null) [ poolName ];
+
+  assertions = [
+    {
+      assertion = cfg.dataPoolDevices == [ ] || cfg.dataPoolMountpoint != null;
+      message = "homelab.storage.dataPoolMountpoint must be set when dataPoolDevices is set, because the pool is not mounted or imported without it.";
+    }
+  ];
+
   # Conditional disko definitions gated on abstract homelab.storage options so no
   # device paths or disk IDs are hardcoded before hardware procurement.
   disko.devices = lib.mkMerge [

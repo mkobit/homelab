@@ -230,6 +230,10 @@ in
       # These services send the disk and pool alerts, so their own failure must not be silent.
       ++ lib.optional config.services.smartd.enable "smartd"
       ++ lib.optional config.boot.zfs.enabled "zfs-zed"
+      # Without these services, the data pool is not available after a start.
+      ++ lib.optionals (config.boot.zfs.enabled && config.boot.zfs.extraPools != [ ]) (
+        map (pool: "zfs-import-${pool}") config.boot.zfs.extraPools ++ [ "zfs-mount" ]
+      )
       ++ lib.optional config.services.tailscale.enable "tailscale-key-expiry-check"
       ++ lib.optional (config.boot.zfs.enabled && config.services.zfs.autoScrub.enable) "zfs-scrub"
       # The VPN units do not fail when they stop normally. The leak check finds a tunnel that is up
