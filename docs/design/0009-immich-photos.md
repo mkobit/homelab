@@ -45,7 +45,7 @@ Create one dedicated administrator account for system management plus two separa
 Keep each user's library private by default and enable Immich Partner Sharing (timeline visibility) or Shared Albums where mutual curation is desired.
 Require native Immich authentication with strong passwords stored in the household password manager.
 Do not enable Tailscale proxy-header auto-login (`Tailscale-User-Login`) because any local process with loopback access could spoof proxy headers (the same risk documented in [ADR 0008](0008-observability-and-logging.md)).
-Defer OIDC/SSO (`Authentik` or `Authelia`) to v2 unless multi-app identity federation becomes necessary.
+Use Google OIDC with no identity server ([ADR 0017](0017-single-sign-in.md)). Keep password sign-in as the break-glass login.
 
 ## Google Photos Takeout migration workflow
 
