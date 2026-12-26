@@ -142,8 +142,14 @@ With one run per week, other PRs can block it every time.
 Thus `prHourlyLimit` is `0`, and the limit of four open PRs does not apply to flake inputs or `flake.lock`.
 
 Renovate does not use GitHub Dependabot alerts.
-The owner does not want a second update system, so security fixes follow the normal cooldown.
-Handle urgent CVEs in these files through a manual PR.
+The owner does not want a second update system, so automated updates always follow the normal cooldown.
+
+A security fix can skip the cooldown (owner decision 2026-12-25, `homelab-5ax`) when all these conditions are true:
+
+- The problem is critical or high, and it affects how this repository uses the software.
+- No version that is older than the cooldown fixes it.
+- A person or an agent opens a separate manual PR. It gives the advisory, the release date, and the reason, and it pins the digest.
+- The owner approves the merge. A stateful database version also needs the independent review.
 
 ### Manual merge
 
