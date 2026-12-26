@@ -77,16 +77,6 @@ let
     oifname "${interface}" drop
   '') cfg.isolatedBridges;
 
-  # Containers on these bridges can use the listed host ports only. Nothing is routed.
-  controlBridgeInputRules = lib.concatMapStrings (bridge: ''
-    iifname "${bridge.interface}" ip saddr ${bridge.subnet} ip daddr ${bridge.gateway} tcp dport ${formatNftRawSet (map toString bridge.tcpPorts)} accept
-  '') cfg.controlBridges;
-
-  controlBridgeForwardRules = lib.concatMapStrings (bridge: ''
-    iifname "${bridge.interface}" drop
-    oifname "${bridge.interface}" drop
-  '') cfg.controlBridges;
-
   mediaForwardRules = lib.optionalString (
     cfg.mediaBridgeInterfaces != [ ] && cfg.lanInterfaces != [ ]
   ) (mkGuardedForwardAccept mediaMatch lanMatch);
@@ -164,10 +154,6 @@ let
       "# ADR 0016: paths between apps, only from the bridge of the source app\n"
       + lib.removeSuffix "\n" hostPortBridgeInputRules
     ))
-    (lib.optionalString (controlBridgeInputRules != "") (
-      "# BR-02: control listeners, only from their own bridge\n"
-      + lib.removeSuffix "\n" controlBridgeInputRules
-    ))
     (lib.optionalString (cfg.lanInterfaces != [ ]) ''
       # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN interfaces
       iifname ${lanMatch} ip6 saddr fe80::/10 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
@@ -176,14 +162,10 @@ let
   ];
 
   forwardRuleBlocks = [
-    # Keep these two blocks first: the next block accepts established traffic.
+    # Keep this block first: the next block accepts established traffic.
     (lib.optionalString (isolatedBridgeForwardRules != "") (
       "# ADR 0016: never route traffic into or out of an app bridge without internet access\n"
       + lib.removeSuffix "\n" isolatedBridgeForwardRules
-    ))
-    (lib.optionalString (controlBridgeForwardRules != "") (
-      "# BR-02: never route traffic into or out of a control bridge\n"
-      + lib.removeSuffix "\n" controlBridgeForwardRules
     ))
     ''
       ct state invalid drop
@@ -282,21 +264,6 @@ in
       description = "Container bridge interfaces that are never routed. The host can still open their published ports.";
     };
 
-    controlBridges = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.submodule {
-          options = bridgeOptions // {
-            tcpPorts = lib.mkOption {
-              type = lib.types.nonEmptyListOf lib.types.port;
-              description = "Host TCP ports on the bridge gateway that its containers can use.";
-            };
-          };
-        }
-      );
-      default = [ ];
-      description = "Internal container bridges that can reach only the listed host ports and are never routed.";
-    };
-
     vpnBridgeInterfaces = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ "podman-vpn" ];
@@ -360,11 +327,9 @@ in
           jellyfinLanInputRule
           httpsBridgeInputRules
           hostPortBridgeInputRules
-          controlBridgeInputRules
         ];
         extraForwardRules = joinRuleBlocks [
           isolatedBridgeForwardRules
-          controlBridgeForwardRules
           httpsBridgeForwardRules
           mediaForwardRules
           exitNodeForwardRules

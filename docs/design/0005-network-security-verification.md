@@ -456,29 +456,24 @@ Two subtle implementation flaws break that assumption in rootful Podman:
 **Required control-plane architecture**:
 
 - Require authentication in qBittorrent for all clients, and block connections to its web UI port that do not come from loopback inside `netns@vpn`.
-- Bridge across the namespace boundary with a host `systemd` socket on `127.0.0.1` and `10.89.98.1`, and a `systemd-socket-proxyd` service that connects inside `netns@vpn`. [ADR 0014](0014-torrent-control-plane-tcp-bridge.md) gives the design.
-- Split `*arr` networking into two bridges so qBittorrent control stays isolated from WAN egress:
-  1. **Control bridge (`podman-arr-ctrl`, `--internal`, `10.89.98.0/29`)**: Attach only `sonarr`, `radarr`, and `lidarr`.
-     Never attach `prowlarr`, `jellyfin`, `immich`, `navidrome`, `lanIf`, or `tailscale0` to this bridge.
-     Drop all traffic into and out of this bridge in the `forward` chains.
-  2. **Egress bridge (`podman-arr`, `10.89.97.0/24`)**: Attach `sonarr`, `radarr`, `lidarr`, and `prowlarr` (when it is outside the VPN).
-     Permit DNS to the bridge gateway and TCP 443 to public IPv4 addresses. Drop all other egress, which includes RFC1918, CGNAT, and link-local destinations.
+- Bridge across the namespace boundary with a host `systemd` socket on `127.0.0.1`, and a `systemd-socket-proxyd` service that connects inside `netns@vpn`. [ADR 0014](0014-torrent-control-plane-tcp-bridge.md) gives the design.
+- Give each app its own bridge, with DNS and TCP 443 to public IPv4 addresses. Open each path between apps with a host socket on the gateway of the source app ([ADR 0016](0016-app-network-isolation.md)). Only `sonarr`, `radarr`, and `lidarr` have a path to qBittorrent.
 - Admin UI access for qBittorrent goes strictly via `tag:admin-apps` (authenticated) or `ssh -L 8080:127.0.0.1:8080` from `autogroup:admin`.
 
 **`Prowlarr` placement (Accepted, owner, 2026-12-25, `homelab-rw8.20`)**:
 Run `Prowlarr` **outside** `netns@vpn` by default. It makes metadata queries only (zero P2P swarm traffic), avoids private-tracker VPN bans, and keeps `netns@vpn` minimal.
 The owner accepts that the internet provider can see which search sites `Prowlarr` contacts. To hide them, set `homelab.torrentStack.prowlarr.useVpnNamespace = true`. Use this mode for public indexers only.
-Never attach `Prowlarr` to the `--internal` `10.89.98.0/29` control bridge.
+`Prowlarr` has no path to qBittorrent. In VPN mode it shares the namespace with qBittorrent, so these two apps are not separate.
 
-The code builds both bridges. Container DNS queries go from the bridge gateway to the DNS server of the host. Encrypted DNS on the host is not configured yet.
+Container DNS queries go from the bridge gateway to the DNS server of the host. Encrypted DNS on the host is not configured yet.
 
 | Path from default-mode `Prowlarr` | Result |
 | :--- | :--- |
 | Host to `127.0.0.1:9696` | Works. The LAN cannot connect. |
-| `Prowlarr` to qBittorrent, or into `netns@vpn` | Blocked. `Prowlarr` is not on the control bridge, and the firewall drops its connections to `10.89.98.1`. |
+| `Prowlarr` to qBittorrent, or into `netns@vpn` | Blocked. The list has no such path, so there is no socket and no firewall rule. |
 | `Prowlarr` to the internet | TCP 443 on public IPv4 addresses only. No interface setting is necessary. |
-| `Radarr`, `Sonarr`, or `Lidarr` to `Prowlarr`, and back | Works by container name on `podman-arr`. |
-| `Prowlarr` to containers on other bridges | Blocked. |
+| `Radarr`, `Sonarr`, or `Lidarr` to `Prowlarr`, and back | Works by app name, through a socket on the gateway of the source app. |
+| `Prowlarr` to all other apps | Blocked. |
 
 ### `BR-02` killswitch verification checklist
 
@@ -495,7 +490,7 @@ Run these checks in CI VM tests and after live host bring-up before enabling any
 - [ ] LAN scan from another household device to `<nas-lan-ip>:8080`, `:22`, `:443` times out or is dropped; UDP `41641` responds to Tailscale traffic.
 - [ ] The same LAN scan reaches `:8096` only when `homelab.jellyfin.lanAccess` is on and the device is in its source range.
 - [ ] `qbittorrent.conf` sets `WebUI\LocalHostAuth=true` and `WebUI\AuthSubnetWhitelistEnabled=false`.
-- [ ] From an allowed client on each configured qBittorrent proxy path, verify the running application returns HTTP 403 for a protected read-only API request without a session and succeeds for the same request with a valid session. Check both TCP listeners in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). [qBittorrent 5.1.0 API authorization](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L323-L327).
+- [ ] From an allowed client on each configured qBittorrent proxy path, verify the running application returns HTTP 403 for a protected read-only API request without a session and succeeds for the same request with a valid session. Check the loopback listener and one manager path in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). [qBittorrent 5.1.0 API authorization](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.0/src/webui/webapplication.cpp#L323-L327).
 
 ## VM security test specification (`nixosTest`)
 
@@ -519,6 +514,6 @@ The test spawns three VMs (`nas`, `lan_client`, `vpn_peer`) across two isolated 
 2. **VPN runtime**: Use **kernel WireGuard `wg0` in `netns@vpn` (Option 1)**.
    Fall back to `gluetun` only if the chosen VPN provider requires dynamic port-forwarding API rotation.
 3. **`Prowlarr` placement**: Run **`Prowlarr` outside `netns@vpn`** by default, with explicit VPN opt-in (owner, 2026-12-25, `homelab-rw8.20`).
-   It uses the [`podman-arr` egress bridge](#control-plane-isolation-for-arr-and-prowlarr) (DNS and TCP 443 only, RFC1918 and CGNAT dropped).
+   It uses its [own bridge](0016-app-network-isolation.md) (DNS and TCP 443 only, RFC1918 and CGNAT dropped).
 4. **Family exit-node access**: **Deny `group:family` exit-node access by default**.
    Grant `autogroup:internet via tag:nas` initially only to `autogroup:admin` and `tag:travel-tv`.
