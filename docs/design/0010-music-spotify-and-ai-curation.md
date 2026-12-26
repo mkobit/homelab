@@ -48,7 +48,7 @@ Disable `ND_REVERSEPROXYWHITELIST` so Navidrome enforces native Subsonic/UI auth
   - Add `homelab.backups.prepare.sqliteBackups` (`listOf (submodule { name; dbFile; dumpFile; service ? null; })`, default `[ ]`).
   - When `config.homelab.navidrome.enable or false`, append `{ name = "navidrome"; dbFile = "${config.homelab.navidrome.dataDir}/navidrome.db"; dumpFile = "${cfg.prepare.dumpDir}/navidrome.db"; }` inside [modules/backups.nix](../../modules/backups.nix).
   - Run `sqlite3 "$dbFile" ".timeout 10000" ".backup '$partFile'"`, verify `sqlite3 "$partFile" "PRAGMA integrity_check;"` equals `ok`, and atomically `mv -f "$partFile" "$dumpFile"` (skipping with a logged warning if `dbFile` does not exist yet on first boot).
-  - Exclude live SQLite files (`**/navidrome.db*`) and `**/navidrome/cache/**` in [modules/backups.nix](../../modules/backups.nix), place a `.nobackup` sentinel in `${cfg.dataDir}/cache` via `systemd.tmpfiles.rules`, and verify `navidrome.db` `PRAGMA integrity_check` in `BR-07` restore drills.
+  - Exclude live SQLite files (`${cfg.dataDir}/navidrome.db*`) and `${cfg.dataDir}/cache` in [modules/backups.nix](../../modules/backups.nix), place a `.nobackup` sentinel in `${cfg.dataDir}/cache` via `systemd.tmpfiles.rules`, and verify `navidrome.db` `PRAGMA integrity_check` in `BR-07` restore drills.
 - **Secrets (`BR-03`)**: Consume `environmentFiles` (optional SOPS-decrypted `/run/secrets/navidrome-env`) and `tailscaleSidecar.authKeyFile` as NixOS options rather than declaring `sops.secrets.*` inside `modules/navidrome.nix`.
   Assert zero `/nix/store` prefixes and guard `podman-navidrome.service` with `unitConfig.ConditionPathExists` when `environmentFiles != [ ]` so `vm-smoke` stays green when `defaultSopsFile = null`.
 

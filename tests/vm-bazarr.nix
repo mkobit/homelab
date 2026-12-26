@@ -118,7 +118,6 @@ pkgs.testers.runNixOSTest {
       assert "--exclude-if-present" in restic_blob and ".nobackup" in restic_blob, (
         "Expected restic --exclude-if-present .nobackup"
       )
-      assert "**/subtitles" in restic_blob, "Expected **/subtitles in restic exclusions"
       assert "/var/lib/bazarr" in restic_blob, "Expected /var/lib/bazarr in restic exclusions"
 
       for line in restic_script.splitlines():

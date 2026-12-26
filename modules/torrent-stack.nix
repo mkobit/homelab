@@ -412,6 +412,8 @@ in
             description = "Verify BR-02 VPN namespace isolation and external exit IP";
             # Order only. Requires= starts a stopped VPN, and Requisite= can cancel a VPN stop.
             after = [ "wg-netns.service" ];
+            # A VPN stop also stops a check that runs. That is not a leak, so do not report a failure.
+            partOf = [ "wg-netns.service" ];
             environment = {
               VPN_NAMESPACE = vpnNs;
               VPN_INTERFACE = vpnCfg.interfaceName;
@@ -423,6 +425,7 @@ in
             };
             serviceConfig = {
               Type = "oneshot";
+              SuccessExitStatus = [ "SIGTERM" ];
               # Skip the check while the VPN is stopped.
               ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet wg-netns.service";
               ExecStart = "${pkgs.bash}/bin/bash ${../scripts/vpn/check-ip-leak.sh}";

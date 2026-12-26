@@ -51,6 +51,7 @@
       };
 
       nixosModules = {
+        alerting = ./modules/alerting.nix;
         backups = ./modules/backups.nix;
         bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
@@ -220,6 +221,8 @@
           secretsModule = ./modules/secrets.nix;
           backupsModule = ./modules/backups.nix;
         };
+
+        vm-alerting = import ./tests/vm-alerting.nix { inherit pkgs nasModules; };
 
         vm-arr-media-paths = import ./tests/vm-arr-media-paths.nix {
           inherit pkgs;
