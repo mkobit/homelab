@@ -213,7 +213,8 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Apps do not know the names of other apps"):
         for source, name in [("alpha", "gamma"), ("beta", "alpha"), ("gamma", "beta")]:
-            nas.succeed(f"{fetch(source, name, ports[name])} 2>&1 | grep 'bad address'")
+            nas.fail(fetch(source, name, ports[name]))
+            nas.fail(f"podman exec {source} timeout 5 nslookup {name} | grep -F 10.89.{ports[name] - 9000}.")
             nas.fail(f"podman exec {source} grep -w {name} /etc/hosts")
 
     with subtest("A container on the default Podman network cannot use a path"):
