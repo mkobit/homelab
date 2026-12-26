@@ -35,7 +35,7 @@ Enforce strict transport and payload hygiene in `curl`:
 - Enforce `--proto =https` by default; allow `=http,https` only when `homelab.alerting.allowInsecureHttp = true` in offline VM tests.
 - Pass `--silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 --max-time 15` and omit `--show-error` and `-v` so secret URLs never leak into `journald`.
 - Accept only one line with URL characters from the URL file, and only token characters from the token file, so a file cannot add `curl` directives. Pass all other text as cleaned arguments.
-- Retry transient failures up to 3 attempts with short backoff (`2s`, `5s`). With `--persist`, repeat this at each `homelab.alerting.retryIntervalSec` (5 minutes) until the server answers, so an internet outage does not lose an alert. A restart of the host does lose it. All automatic alerts use `--persist`.
+- Retry transient failures up to 3 attempts with short backoff (`2s`, `5s`). With `--persist`, repeat this at each `homelab.alerting.retryIntervalSec` (5 minutes) until the server answers, so an internet outage does not lose an alert. A restart of the host does lose it. All automatic alerts use `--persist`. While an alert waits, a second failure of the same unit does not make another alert. Each disk or pool event waits separately.
 - Omit raw `journalctl` tails from external `ntfy.sh` messages because `ntfy.sh` relays through APNs and FCM.
 - Send only host name, source, unit or device name, priority (`urgent`, `high`, `default`), exit result, and UTC timestamp under 4 KB.
 - Inspect full logs over Tailscale SSH (`BR-01`).

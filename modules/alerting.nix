@@ -288,6 +288,8 @@ in
       {
         "homelab-alert@" = {
           description = "Send a failure alert for %i";
+          # An alert can wait for the server for a long time, and a deployment must not wait for it.
+          restartIfChanged = false;
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
           unitConfig.ConditionPathExists = cfg.ntfy.urlFile;
