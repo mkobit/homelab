@@ -21,7 +21,7 @@ let
     lib.unique cfg.paths
   );
   pathsFrom = source: lib.filter (path: path.source == source) activePaths;
-  destinations = lib.groupBy (path: path.destination) activePaths;
+  pathUnit = path: "app-path-${path.source}-${path.destination}";
 
   networkFile =
     name: app:
@@ -39,32 +39,39 @@ let
       ipam_options.driver = "host-local";
     };
 
-  networkOptions =
-    container:
-    container.networks
-    ++ map (lib.removePrefix "--network=") (
-      lib.filter (lib.hasPrefix "--network=") container.extraOptions
-    );
+  # Podman joins a container to each network, and a shared network opens all ports.
   hasOwnNetwork =
-    container:
+    name: container:
     let
-      networks = networkOptions container;
+      flags = lib.filter (
+        option: lib.hasPrefix "--net" option || lib.hasPrefix "--pod" option
+      ) container.extraOptions;
+      isNamespace = flag: builtins.match "--network=ns:/run/netns/[a-z0-9-]+" flag != null;
+      isOtherNetwork =
+        network:
+        builtins.match "[a-z0-9-]+" network != null
+        && !(lib.hasPrefix (networkName "") network)
+        && !(lib.elem network [
+          "bridge"
+          "default"
+          "host"
+          "podman"
+          "private"
+        ]);
     in
-    networks != [ ]
-    && !(lib.any (
-      network:
-      lib.elem (lib.head (lib.splitString ":" network)) [
-        ""
-        "bridge"
-        "host"
-        "podman"
-      ]
-    ) networks);
+    if cfg.apps ? ${name} then
+      container.networks == [ (networkName name) ] && flags == [ ]
+    else if container.networks == [ ] then
+      lib.length flags == 1 && lib.all isNamespace flags
+    else
+      lib.all isOtherNetwork container.networks && flags == [ ];
 
   # Remove this exception when Bazarr has its own network (homelab-5if).
   defaultNetworkAllowed = [ "bazarr" ];
 in
 {
+  imports = [ ./firewall.nix ];
+
   options.homelab.appNetworks = {
     apps = lib.mkOption {
       default = { };
@@ -130,8 +137,8 @@ in
       }
     ]
     ++ lib.mapAttrsToList (name: container: {
-      assertion = lib.elem name defaultNetworkAllowed || hasOwnNetwork container;
-      message = "The container ${name} needs its own network. Add it to homelab.appNetworks.apps (ADR 0016).";
+      assertion = lib.elem name defaultNetworkAllowed || hasOwnNetwork name container;
+      message = "The container ${name} needs its own network, and no other network option. Add it to homelab.appNetworks.apps (ADR 0016).";
     }) config.virtualisation.oci-containers.containers;
 
     homelab.firewall = {
@@ -166,48 +173,60 @@ in
     systemd = {
       services =
         lib.mapAttrs' (
-          name: _:
+          name: app:
           lib.nameValuePair "podman-${name}" {
+            restartTriggers = [ (networkFile name app) ];
             # A Podman prune deletes unused networks, so restore the file before each start.
             serviceConfig.ExecStartPre = lib.mkBefore [
               "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${networkName name}.json"
             ];
           }
         ) cfg.apps
-        // lib.mapAttrs' (
-          name: _:
-          lib.nameValuePair "app-path-${name}" {
-            description = "TCP proxy from the permitted apps to ${name}";
-            requires = [ "app-path-${name}.socket" ];
-            after = [ "app-path-${name}.socket" ];
-            serviceConfig = {
-              ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${toString cfg.apps.${name}.port}";
-              DynamicUser = true;
-              PrivateTmp = true;
-              NoNewPrivileges = true;
-              ProtectSystem = "strict";
-              ProtectHome = true;
+        // lib.listToAttrs (
+          map (
+            path:
+            lib.nameValuePair (pathUnit path) {
+              description = "TCP proxy from ${path.source} to ${path.destination}";
+              # The proxy also holds the listening socket, so it must stop with the socket unit.
+              requires = [ "${pathUnit path}.socket" ];
+              after = [ "${pathUnit path}.socket" ];
+              serviceConfig = {
+                ExecStart = "${config.systemd.package}/lib/systemd/systemd-socket-proxyd 127.0.0.1:${
+                  toString cfg.apps.${path.destination}.port
+                }";
+                DynamicUser = true;
+                PrivateTmp = true;
+                NoNewPrivileges = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+              };
+            }
+          ) activePaths
+        );
+
+      sockets = lib.listToAttrs (
+        map (
+          path:
+          lib.nameValuePair (pathUnit path) {
+            description = "Socket for ${path.source} to connect to ${path.destination}";
+            # Only the firewall limits who can connect, so the socket needs it.
+            # sockets.target starts a new socket in a deployment, because nftables only reloads then.
+            wantedBy = [
+              "sockets.target"
+              "nftables.service"
+            ];
+            bindsTo = [ "nftables.service" ];
+            after = [ "nftables.service" ];
+            socketConfig = {
+              ListenStream = "${(bridge path.source cfg.apps.${path.source}).gateway}:${
+                toString cfg.apps.${path.destination}.port
+              }";
+              # Podman creates the bridge address only when a container uses the bridge.
+              FreeBind = true;
             };
           }
-        ) destinations;
-
-      sockets = lib.mapAttrs' (
-        name: paths:
-        lib.nameValuePair "app-path-${name}" {
-          description = "Sockets for the permitted apps to connect to ${name}";
-          # Only the firewall limits who can connect, so the sockets need it.
-          wantedBy = [ "nftables.service" ];
-          bindsTo = [ "nftables.service" ];
-          after = [ "nftables.service" ];
-          socketConfig = {
-            ListenStream = map (
-              path: "${(bridge path.source cfg.apps.${path.source}).gateway}:${toString cfg.apps.${name}.port}"
-            ) paths;
-            # Podman creates the bridge address only when a container uses the bridge.
-            FreeBind = true;
-          };
-        }
-      ) destinations;
+        ) activePaths
+      );
     };
   };
 }

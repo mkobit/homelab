@@ -431,5 +431,13 @@ pkgs.testers.runNixOSTest {
     with subtest("The control listeners return with the VPN"):
         nas.succeed("systemctl start wg-netns.service")
         nas.succeed(connect("10.89.98.1", 8080, radarr))
+
+    with subtest("The control listeners are closed while the firewall is not loaded"):
+        # The proxy is active after the connection above, and it also holds the listening socket.
+        nas.succeed("systemctl is-active --quiet qbt-control-proxy.service")
+        nas.succeed("systemctl stop nftables.service")
+        nas.fail("ss -Hltn 'sport = :8080' | grep .")
+        nas.succeed("systemctl start nftables.service qbt-control-proxy.socket")
+        nas.succeed(connect("10.89.98.1", 8080, radarr))
   '';
 }

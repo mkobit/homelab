@@ -61,13 +61,51 @@ assert
   failures (unlisted {
     extraOptions = [ "--network=ns:/run/netns/vpn" ];
   }) == [ ];
+assert lib.all
+  (
+    network:
+    failures (unlisted {
+      networks = [ network ];
+    }) != [ ]
+  )
+  [
+    "podman"
+    "host"
+    "private"
+    "default"
+    "container:alpha"
+    "own,podman"
+    "app-alpha"
+  ];
 assert lib.all (options: failures (unlisted options) != [ ]) [
   { }
-  { networks = [ "podman" ]; }
-  { networks = [ "host" ]; }
   { extraOptions = [ "--network=host" ]; }
   { extraOptions = [ "--network=bridge:ip=10.88.0.5" ]; }
+  {
+    networks = [ "own" ];
+    extraOptions = [ "--net=host" ];
+  }
+  {
+    networks = [ "own" ];
+    extraOptions = [
+      "--network"
+      "host"
+    ];
+  }
+  {
+    networks = [ "own" ];
+    extraOptions = [ "--pod=shared" ];
+  }
 ];
+# An app in the list cannot join the network of another app.
+assert
+  failures {
+    homelab.appNetworks.apps.unlisted = app 110;
+    virtualisation.oci-containers.containers.unlisted = {
+      image = "localhost/app-network-fixture:test";
+      networks = [ "app-other" ];
+    };
+  } != [ ];
 assert lib.any (lib.hasInfix "different number") (failures {
   homelab.appNetworks.apps = {
     one = app 110;
@@ -139,16 +177,16 @@ pkgs.testers.runNixOSTest {
     }
 
     def fetch(source, host, port):
-        return f"podman exec {source} wget -q -T 2 -O - http://{host}:{port}/"
+        return f"podman exec {source} wget -q -T 1 -O - http://{host}:{port}/"
 
     # Fail the connection, and prove that its packets arrived at the firewall.
-    def assert_blocked(source, address, port):
+    def assert_blocked(source, address, port, interface=None, command=None):
         nas.succeed(
             "nft 'add table inet probe; flush table inet probe; "
             "add chain inet probe pre { type filter hook prerouting priority -350; }; "
-            f"add rule inet probe pre iifname br-{source} ip daddr {address} tcp dport {port} counter'"
+            f"add rule inet probe pre iifname {interface or f"br-{source}"} ip daddr {address} tcp dport {port} counter'"
         )
-        nas.fail(fetch(source, address, port))
+        nas.fail(command or fetch(source, address, port))
         rules = json.loads(nas.succeed("nft --json list table inet probe"))["nftables"]
         packets = [
             part["counter"]["packets"] for item in rules for part in item.get("rule", {}).get("expr", []) if "counter" in part
@@ -175,8 +213,15 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Apps do not know the names of other apps"):
         for source, name in [("alpha", "gamma"), ("beta", "alpha"), ("gamma", "beta")]:
-            nas.fail(f"podman exec {source} timeout 5 ping -c 1 -W 1 {name}")
+            nas.succeed(f"{fetch(source, name, ports[name])} 2>&1 | grep 'bad address'")
             nas.fail(f"podman exec {source} grep -w {name} /etc/hosts")
+
+    with subtest("A container on the default Podman network cannot use a path"):
+        assert_blocked(
+            "default", gateways["alpha"], 9112, "podman0",
+            "podman run --rm --pull never localhost/app-network-fixture:test "
+            f"wget -q -T 1 -O - http://{gateways['alpha']}:9112/",
+        )
 
     with subtest("A port that a container publishes on a host address is closed to other apps"):
         host_ip = nas.succeed("ip -4 -o addr show dev eth1").split()[3].split("/")[0]
@@ -208,8 +253,9 @@ pkgs.testers.runNixOSTest {
         assert_blocked("gamma", "192.0.2.2", 443)
 
     with subtest("Paths of a disabled app have no unit, address, or name"):
-        nas.fail("systemctl cat app-path-disabled.socket")
-        nas.fail("systemctl cat app-path-gamma.socket")
+        nas.succeed("systemctl cat app-path-alpha-beta.socket")
+        nas.fail("systemctl cat app-path-alpha-disabled.socket")
+        nas.fail("systemctl cat app-path-disabled-gamma.socket")
         nas.fail("podman exec alpha grep -w disabled /etc/hosts")
         nas.fail("ls /etc/containers/networks | grep disabled")
 
@@ -221,9 +267,17 @@ pkgs.testers.runNixOSTest {
 
     with subtest("The sockets are closed while the firewall is not loaded"):
         nas.succeed("systemctl stop nftables.service")
-        nas.fail("systemctl is-active --quiet app-path-beta.socket")
+        nas.fail("systemctl is-active --quiet app-path-alpha-beta.socket")
         nas.fail("ss -Hltn 'sport = :9112' | grep -F 10.89.111.1")
+        nas.succeed(
+            "mkdir -p /run/systemd/system/nftables.service.d && "
+            "printf '[Service]\nExecStart=\nExecStart=/run/current-system/sw/bin/false\n' "
+            ">/run/systemd/system/nftables.service.d/fail.conf && systemctl daemon-reload"
+        )
+        nas.fail("systemctl start app-path-alpha-beta.socket")
+        nas.succeed("rm -r /run/systemd/system/nftables.service.d && systemctl daemon-reload")
         nas.succeed("systemctl start nftables.service")
-        nas.wait_for_unit("app-path-beta.socket")
+        nas.wait_for_unit("app-path-alpha-beta.socket")
+        nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
   '';
 }

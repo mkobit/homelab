@@ -369,7 +369,10 @@ in
       sockets.jellyfin-lan = lib.mkIf lanConfigured {
         description = "Jellyfin HTTP socket on the home network";
         # Only the firewall limits who can connect, so the socket needs it.
-        wantedBy = [ "nftables.service" ];
+        wantedBy = [
+          "sockets.target"
+          "nftables.service"
+        ];
         bindsTo = [ "nftables.service" ];
         after = [ "nftables.service" ];
         socketConfig = {

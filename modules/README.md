@@ -52,6 +52,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - Each container needs its own network. Bazarr is a temporary exception. [modules/app-networks.nix:hasOwnNetwork] [modules/app-networks.nix:defaultNetworkAllowed]
 - An app can open another app only if `homelab.appNetworks.paths` lists the pair and both apps are enabled. [modules/app-networks.nix:activePaths]
 - The app, control, and LAN sockets listen only while `nftables.service` is active. [modules/app-networks.nix:bindsTo] [modules/vpn-netns.nix:nftables.service] [modules/jellyfin.nix:nftables.service]
+- A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects
