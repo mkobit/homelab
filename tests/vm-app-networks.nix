@@ -25,7 +25,7 @@ let
   # A container that is not in the app list.
   unlisted = options: {
     virtualisation.oci-containers.containers.unlisted = {
-      image = "localhost/app-network-fixture:test";
+      image = fixtureName;
     }
     // options;
   };
@@ -40,8 +40,9 @@ let
     tag = "test";
     copyToRoot = pkgs.busybox;
   };
+  fixtureName = "${fixtureImage.imageName}:${fixtureImage.imageTag}";
   container = name: number: {
-    image = "localhost/app-network-fixture:test";
+    image = fixtureName;
     imageFile = fixtureImage;
     pull = "never";
     ports = [ "127.0.0.1:${toString (9000 + number)}:${toString (9000 + number)}" ];
@@ -102,7 +103,7 @@ assert
   failures {
     homelab.appNetworks.apps.unlisted = app 110;
     virtualisation.oci-containers.containers.unlisted = {
-      image = "localhost/app-network-fixture:test";
+      image = fixtureName;
       networks = [ "app-other" ];
     };
   } != [ ];
