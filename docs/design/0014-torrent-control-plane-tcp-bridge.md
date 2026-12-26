@@ -37,7 +37,7 @@ Each manager and default-mode Prowlarr has its own bridge. [modules/app-networks
 
 In Prowlarr VPN mode, Prowlarr is only in the namespace, and the managers use `http://prowlarr:9696`. Prowlarr cannot connect to the managers in this mode, so add each indexer in the managers by hand.
 
-Bazarr stays on the default Podman network, so it cannot connect to Radarr or Sonarr.
+Bazarr also has its own bridge, with paths to Radarr and Sonarr only.
 
 ### Firewall
 
