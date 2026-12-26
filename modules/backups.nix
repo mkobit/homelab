@@ -36,10 +36,8 @@ let
     in
     lib.hasPrefix (slash a) (slash b) || lib.hasPrefix (slash b) (slash a);
 
-  # Backup paths on the data pool, but not the staged copies.
-  livePoolPaths = lib.filter (
-    path: lib.hasPrefix "${lib.removeSuffix "/" defaultDataRoot}/" "${path}/"
-  ) cfg.paths;
+  # Backup paths that contain live data of the pool. The staged copies have a different root.
+  livePoolPaths = lib.filter (overlaps defaultDataRoot) cfg.paths;
 
   # Normal mount point of a dataset: <data pool mount point>/<dataset name without the pool>.
   livePath =
@@ -133,23 +131,36 @@ let
   + lib.optionalString (livePoolPaths != [ ]) ''
     live_paths=(${lib.escapeShellArgs livePoolPaths})
     for path in "''${live_paths[@]}"; do
-      # The prepare step can make this folder later, so check the nearest parent that exists.
+      # restic skips a missing path and exits with 0. Only the prepare step can make a folder later.
       parent="$path"
-      while [[ ! -e "$parent" ]]; do parent="$(dirname "$parent")"; done
+      if [[ "$path" == ${lib.escapeShellArg cfg.prepare.dumpDir} ]]; then
+        while [[ ! -e "$parent" ]]; do parent="$(dirname "$parent")"; done
+      elif [[ ! -e "$path" ]]; then
+        fail_mount "The backup path $path does not exist"
+        continue
+      fi
+      # A path above the pool is not on the pool itself. The dataset check below covers it.
+      [[ "$path/" == ${lib.escapeShellArg "${lib.removeSuffix "/" defaultDataRoot}/"}* ]] || continue
       source="$(findmnt --noheadings --raw --output SOURCE,FSTYPE --target "$parent")" || true
       if [[ "$source" != *" zfs" || "''${source%%[/ ]*}" != ${lib.escapeShellArg dataPoolName} ]]; then
         fail_mount "The backup path $path is not on the ZFS pool "${lib.escapeShellArg dataPoolName}
       fi
     done
-    # Also find datasets that are not in requiredMounts.
+    # Also find datasets that are not in requiredMounts. An excluded dataset can be unmounted.
+    excluded=(${lib.escapeShellArgs cfg.exclude})
+    datasets="$(zfs list -H -r -t filesystem -o name,canmount,mounted,mountpoint ${lib.escapeShellArg dataPoolName})" ||
+      fail_mount "Cannot list the datasets of the ZFS pool "${lib.escapeShellArg dataPoolName}
     while IFS=$'\t' read -r dataset canmount mounted mountpoint; do
       [[ "$canmount" == on && "$mounted" != yes ]] || continue
+      for path in "''${excluded[@]}"; do
+        [[ "$mountpoint/" != "$path/"* ]] || continue 2
+      done
       for path in "''${live_paths[@]}"; do
         if [[ "$mountpoint/" == "''${path%/}/"* || "$path/" == "$mountpoint/"* ]]; then
           fail_mount "The ZFS dataset $dataset is not mounted at $mountpoint"
         fi
       done
-    done < <(zfs list -H -r -t filesystem -o name,canmount,mounted,mountpoint ${lib.escapeShellArg dataPoolName})
+    done <<<"$datasets"
   ''
   + ''
     ((mount_error == 0)) || exit 1
@@ -320,7 +331,7 @@ in
     requiredMounts = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
-      description = "ZFS datasets that must be mounted before each backup, as mount point = dataset. The backup fails if one is missing (BR-05). The module adds the datasets in prepare.zfsDatasets, and photos, music, and documents when paths uses them. Your entries add to this list.";
+      description = "ZFS datasets that must be mounted before each backup, as mount point = dataset. The backup fails if one is missing (BR-05). The module adds the datasets in prepare.zfsDatasets, and photos, music, and documents when paths uses them. Your entries add to this list. The backup also finds other unmounted datasets of the live paths, but not those with canmount=noauto or a legacy mount point, so add these here.";
     };
 
     prepare = {
