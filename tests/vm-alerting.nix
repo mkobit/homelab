@@ -58,14 +58,8 @@ let
   };
   recursive = evalNas { homelab.alerting.watchedUnits = [ "homelab-alert@example.service" ]; };
   withPool = evalNas {
-    homelab.storage = {
-      bootDevice = "/dev/disk/by-id/synthetic-boot";
-      dataPoolDevices = [
-        "/dev/disk/by-id/synthetic-a"
-        "/dev/disk/by-id/synthetic-b"
-      ];
-      dataPoolMountpoint = "/tank";
-    };
+    # An operator creates the pool by hand, so there are no dataPoolDevices.
+    homelab.storage.dataPoolMountpoint = "/tank";
   };
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
 in
