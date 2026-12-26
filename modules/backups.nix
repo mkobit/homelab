@@ -16,6 +16,8 @@ let
 
   dataPoolName = config.homelab.storage.dataPoolName or "tank";
 
+  navidromeDataDir = config.homelab.navidrome.dataDir or "/var/lib/navidrome";
+
   stagedDatasets = lib.optionals cfg.prepare.enable cfg.prepare.zfsDatasets;
 
   # Mount target of a dataset snapshot: <stagingRoot>/<dataset name without the pool>.
@@ -212,29 +214,23 @@ in
 
     exclude = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [
-        "**/movies"
-        "**/movies/**"
-        "**/tv"
-        "**/tv/**"
-        "**/media"
-        "**/media/**"
-        "**/downloads"
-        "**/downloads/**"
-        "**/subtitles"
-        "**/subtitles/**"
-        "/var/lib/bazarr"
-        "/var/lib/bazarr/**"
-        "**/thumbs"
-        "**/thumbs/**"
-        "**/encoded-video"
-        "**/encoded-video/**"
-        # The dump in prepare.dumpDir replaces the live database, so do not match navidrome.db alone.
-        "**/navidrome/navidrome.db*"
-        "**/navidrome/cache"
-        "**/navidrome/cache/**"
-      ];
-      description = "Paths excluded from offsite backup (BR-05, ADR 0004).";
+      default =
+        # Anchor each pattern to the folder of the application that makes the data. A pattern such as
+        # **/movies also skips a personal folder with that name. Restic excludes all children too.
+        map (root: "${root}/media") [
+          defaultDataRoot
+          cfg.prepare.stagingRoot
+          # The media applications use this root when there is no data pool.
+          "/var/lib"
+        ]
+        ++ [
+          "/var/lib/bazarr"
+          # The dump in prepare.dumpDir replaces the live database.
+          "${navidromeDataDir}/navidrome.db*"
+          "${navidromeDataDir}/cache"
+        ];
+      defaultText = lib.literalMD "`media` below the data pool mount point, below `prepare.stagingRoot`, and below `/var/lib`, then the Bazarr state and the live Navidrome database and cache";
+      description = "Paths excluded from offsite backup (BR-05, ADR 0004). Use absolute paths, because a relative or `**` pattern can skip personal folders without a message.";
     };
 
     extraBackupArgs = lib.mkOption {

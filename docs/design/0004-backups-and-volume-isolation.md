@@ -42,6 +42,7 @@ Each service mounts only its own domain path/dataset so containers cannot read o
    - The default `homelab.backups.paths` replaces the live path of each staged dataset with its staged path. If you override `paths`, include each staged path. An assertion checks this.
    - Set `PrivateTmp = false` on the `restic` unit when datasets are staged. With `PrivateTmp`, each `systemd` command has its own mount namespace, and `restic` cannot see the snapshot mounts.
    - After the backup, unmount the staging paths and destroy the `@restic-staging` snapshots.
+   - Anchor each `homelab.backups.exclude` pattern to an absolute path. `restic` matches a relative or `**` pattern at any depth, so it can skip a personal folder without a message. Use the staged path for a staged dataset and the live path for other data.
 3. Restore staged files from their staged path. `tank/photos/a.jpg` is `/run/restic-view/photos/a.jpg` in the `restic` snapshot.
    For the `BR-07` drill, set `SAMPLE_INCLUDE_PATH` to the staged path. Restore to a separate target directory, and then copy the files to the dataset.
 
