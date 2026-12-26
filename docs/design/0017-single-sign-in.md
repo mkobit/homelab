@@ -1,6 +1,6 @@
 # ADR 0017: Single sign-in for household and administrator apps
 
-- Status: **Proposed** (`homelab-dpp`). Research only. Nothing is built or tested on a device.
+- Status: **Accepted** (`homelab-dpp`, owner decision 2026-12-25). Nothing is built or tested on a device.
 - Related: `BR-01`, `BR-02`, `BR-03`, and ADRs [0003](0003-networking-and-access.md), [0009](0009-immich-photos.md), [0010](0010-music-spotify-and-ai-curation.md), [0014](0014-torrent-control-plane-tcp-bridge.md)
 - Evidence: a link marks a cited fact, checked on 2026-12-25. **Reasoned** marks a conclusion that no source states and no test confirms.
 
@@ -115,7 +115,7 @@ The Google hosts are `accounts.google.com`, `oauth2.googleapis.com`, `openidconn
 
 ## Change to ADR 0009
 
-ADR 0009 defers OIDC to v2 and names Authentik or Authelia. If the owner accepts this ADR, Immich uses Google OIDC in v1 with no identity server. The rule against header sign-in stays.
+ADR 0009 deferred OIDC to v2 and named Authentik or Authelia. Now Immich uses Google OIDC in v1 with no identity server. The rule against header sign-in stays.
 
 ## Follow-up steps
 
@@ -125,6 +125,8 @@ ADR 0009 defers OIDC to v2 and names Authentik or Authelia. If the owner accepts
 4. Use the qBittorrent API key in Sonarr now, and in Radarr and Lidarr after their updates.
 5. When Sonarr 5 is stable, or the Navidrome plugin has a maintainer and a stable release, add that app to Google. Look at an identity server again only if Google is no longer acceptable, or if apps need shared groups.
 
-## Choice for the owner
+## Owner decision
 
-**Approve Google sign-in, connected directly, for each app when its pinned stable version supports it: Immich, then Bazarr, then Radarr after PR #86. Other apps keep their own passwords, with no identity server and no sign-in proxy.** If the test in step 1 fails, use Immich passkeys, and keep passwords in Bazarr and Radarr.
+On 2026-12-25 the owner approved this ADR and added one requirement: app credentials are configuration as code. Make each app password and API key as a random value, and keep it encrypted in sops (`BR-03`). NixOS then gives it to the app. Do not type a password into an app when the app has a method to set it from a file, an environment variable, or its API. The first-start table shows the known methods. For Immich, Jellyfin, and Navidrome, find and test a setup method through the API first. Use manual steps only if there is none.
+
+**Google sign-in, connected directly, for each app when its pinned stable version supports it: Immich, then Bazarr, then Radarr after PR #86. Other apps keep their own passwords, with no identity server and no sign-in proxy.** If the test in step 1 fails, use Immich passkeys, and keep passwords in Bazarr and Radarr.
