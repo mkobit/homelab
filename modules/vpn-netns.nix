@@ -262,8 +262,15 @@ in
       lib.nameValuePair "${name}-control-proxy" {
         description = "Control sockets for the ${name} web UI inside netns/${cfg.namespace}";
         wantedBy = [ "wg-netns.service" ];
-        bindsTo = [ "wg-netns.service" ];
-        after = [ "wg-netns.service" ];
+        # Only the firewall limits who can connect, so the sockets also need it.
+        bindsTo = [
+          "wg-netns.service"
+          "nftables.service"
+        ];
+        after = [
+          "wg-netns.service"
+          "nftables.service"
+        ];
         # The default Before=sockets.target makes an ordering cycle with wg-netns.service.
         unitConfig.DefaultDependencies = false;
         before = [ "shutdown.target" ];

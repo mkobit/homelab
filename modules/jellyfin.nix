@@ -120,6 +120,8 @@ let
       "/var/lib/media";
 in
 {
+  imports = [ ./app-networks.nix ];
+
   options.homelab.jellyfin = {
     enable = lib.mkEnableOption "Jellyfin media server OCI container";
 
@@ -366,7 +368,10 @@ in
       # the INPUT rules in modules/firewall.nix apply to all LAN connections.
       sockets.jellyfin-lan = lib.mkIf lanConfigured {
         description = "Jellyfin HTTP socket on the home network";
-        wantedBy = [ "sockets.target" ];
+        # Only the firewall limits who can connect, so the socket needs it.
+        wantedBy = [ "nftables.service" ];
+        bindsTo = [ "nftables.service" ];
+        after = [ "nftables.service" ];
         socketConfig = {
           ListenStream = "${lanCfg.address}:${toString cfg.port}";
           # Let the socket start before the interface gets its address.
@@ -421,6 +426,13 @@ in
           ];
         };
       };
+    };
+
+    homelab.appNetworks.apps.jellyfin = {
+      number = 101;
+      inherit (cfg) port;
+      # Metadata and artwork for the libraries.
+      internet = true;
     };
 
     homelab.tailscaleSidecars = lib.mkIf cfg.tailscaleSidecar.enable {
