@@ -48,6 +48,9 @@ in
     };
   };
 
+  # The datasets have no fileSystems entries, so NixOS imports the pool only if it is in this list.
+  boot.zfs.extraPools = lib.mkIf (cfg.dataPoolDevices != [ ]) [ poolName ];
+
   # Conditional disko definitions gated on abstract homelab.storage options so no
   # device paths or disk IDs are hardcoded before hardware procurement.
   disko.devices = lib.mkMerge [

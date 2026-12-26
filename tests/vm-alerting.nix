@@ -57,6 +57,16 @@ let
     homelab.alerting.ntfy.urlFile = "${pkgs.writeText "example" "https://ntfy.example/topic"}";
   };
   recursive = evalNas { homelab.alerting.watchedUnits = [ "homelab-alert@example.service" ]; };
+  withPool = evalNas {
+    homelab.storage = {
+      bootDevice = "/dev/disk/by-id/synthetic-boot";
+      dataPoolDevices = [
+        "/dev/disk/by-id/synthetic-a"
+        "/dev/disk/by-id/synthetic-b"
+      ];
+      dataPoolMountpoint = "/tank";
+    };
+  };
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
 in
 # Disabled alerting leaves no trace in the units, ZED, or smartd.
@@ -73,6 +83,13 @@ assert !disabled.services.smartd.notifications.mail.enable;
 assert !(rejects "homelab.alerting" disabled);
 assert rejects "/nix/store" storePath;
 assert rejects "homelab-alert@" recursive;
+# NixOS imports and mounts the data pool at boot, and a failure sends an alert.
+assert lib.all (name: withPool.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ])
+  [
+    "zfs-import-tank"
+    "zfs-mount"
+  ];
+assert withPool.systemd.services.zfs-import-tank.script != "";
 
 pkgs.testers.runNixOSTest {
   name = "homelab-alerting";

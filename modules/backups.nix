@@ -28,6 +28,24 @@ let
     in
     "${cfg.prepare.stagingRoot}/${lib.removePrefix poolPrefix dataset}";
 
+  # True when one path contains the other, or when they are the same.
+  overlaps =
+    a: b:
+    let
+      slash = path: "${lib.removeSuffix "/" path}/";
+    in
+    lib.hasPrefix (slash a) (slash b) || lib.hasPrefix (slash b) (slash a);
+
+  # Backup paths on the data pool, but not the staged copies.
+  livePoolPaths = lib.filter (
+    path: lib.hasPrefix "${lib.removeSuffix "/" defaultDataRoot}/" "${path}/"
+  ) cfg.paths;
+
+  # Normal mount point of a dataset: <data pool mount point>/<dataset name without the pool>.
+  livePath =
+    dataset:
+    lib.removeSuffix "/" "${lib.removeSuffix "/" defaultDataRoot}/${lib.concatStringsSep "/" (lib.tail (lib.splitString "/" dataset))}";
+
   forbiddenRoots = [
     "/media"
     "/movies"
@@ -97,6 +115,31 @@ let
     '') stagedDatasets;
   };
 
+  # An empty mount point folder on the boot disk looks like a good backup with no files.
+  mountCheck = ''
+    mount_error=0
+    # Usage: require_zfs --mountpoint|--target PATH DATASET_PATTERN
+    require_zfs() {
+      if [[ ! "$(findmnt --noheadings --raw --output SOURCE,FSTYPE "$1" "$2")" =~ ^$3\ zfs$ ]]; then
+        echo "ERROR: $2 is not on the ZFS dataset $3. The backup stopped." >&2
+        mount_error=1
+      fi
+    }
+  ''
+  + lib.concatStrings (
+    lib.mapAttrsToList (path: dataset: ''
+      require_zfs --mountpoint ${lib.escapeShellArg path} ${lib.escapeShellArg (lib.escapeRegex dataset)}
+    '') cfg.requiredMounts
+  )
+  + lib.concatMapStrings (path: ''
+    require_zfs --target ${lib.escapeShellArg path} ${lib.escapeShellArg "${lib.escapeRegex dataPoolName}(/[^ ]*)?"}
+  '') livePoolPaths
+  + ''
+    ((mount_error == 0)) || exit 1
+  '';
+
+  mountCheckNeeded = cfg.requiredMounts != { } || livePoolPaths != [ ];
+
   prepareScript = pkgs.writeShellApplication {
     name = "homelab-restic-prepare";
     runtimeInputs = [
@@ -104,15 +147,20 @@ let
       postgresPkg
       pkgs.sqlite
       pkgs.systemd
+      pkgs.util-linux
     ];
-    text = ''
-      # Dumps contain password data, so only root can read new files.
-      umask 077
-      mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
-    ''
-    + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
-    + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
+    # Check the mounts first, so a missing pool does not stop the application service.
+    text =
+      lib.optionalString mountCheckNeeded mountCheck + lib.optionalString cfg.prepare.enable dumpAndStage;
   };
+
+  dumpAndStage = ''
+    # Dumps contain password data, so only root can read new files.
+    umask 077
+    mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
+  ''
+  + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
+  + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
 
   stageCommand = lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript);
 
@@ -251,6 +299,26 @@ in
       description = "Systemd timer configuration for scheduled backups.";
     };
 
+    requiredMounts = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = lib.listToAttrs (
+        map (dataset: lib.nameValuePair (livePath dataset) dataset) (
+          lib.unique (
+            stagedDatasets
+            ++ lib.filter (dataset: lib.any (overlaps (livePath dataset)) cfg.paths) (
+              map (name: "${dataPoolName}/${name}") [
+                "photos"
+                "music"
+                "documents"
+              ]
+            )
+          )
+        )
+      );
+      defaultText = lib.literalMD "the datasets in `prepare.zfsDatasets`, and photos, music, and documents when `paths` uses them, each at its path below the data pool mount point";
+      description = "ZFS datasets that must be mounted before each backup, as mount point = dataset. The backup fails if one is missing (BR-05). An override replaces the default list. Add each other dataset that has irreplaceable data.";
+    };
+
     prepare = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -329,7 +397,9 @@ in
       repository = lib.mkIf (cfg.repository != null) cfg.repository;
       repositoryFile = lib.mkIf (cfg.repositoryFile != null) cfg.repositoryFile;
       environmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
-      backupPrepareCommand = lib.mkIf cfg.prepare.enable "${prepareScript}/bin/homelab-restic-prepare";
+      backupPrepareCommand = lib.mkIf (
+        cfg.prepare.enable || mountCheckNeeded
+      ) "${prepareScript}/bin/homelab-restic-prepare";
       backupCleanupCommand = lib.mkIf (
         stagedDatasets != [ ]
       ) "${cleanupScript}/bin/homelab-restic-cleanup";

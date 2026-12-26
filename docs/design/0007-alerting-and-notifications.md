@@ -61,6 +61,7 @@ The module adds these `watchedUnits` when their modules are active, so missing s
 - `config.services.sanoid.enable or false` adds `"sanoid"`. `sanoid` ends with status 0 when a snapshot fails, so this does not find a missing snapshot.
 - `config.services.smartd.enable` adds `"smartd"`, and `config.boot.zfs.enabled` adds `"zfs-zed"`, because they send the disk and pool alerts.
 - `config.services.tailscale.enable or false` adds `"tailscale-key-expiry-check"`.
+- Each pool in `config.boot.zfs.extraPools` adds `"zfs-import-<pool>"`, and `"zfs-mount"`, because without them the data pool is not available after a start.
 - `config.services.zfs.autoScrub.enable or false` adds `"zfs-scrub"` (catches scrub command failures; ZED handles pool and scrub health events).
 - `config.homelab.vpnNetns.enable or false` adds `"netns@<namespace>"` and `"wg-netns"`.
 - An active leak check adds `"vpn-ip-leak-check"`.

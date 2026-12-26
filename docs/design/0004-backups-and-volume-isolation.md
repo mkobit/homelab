@@ -29,6 +29,8 @@ Each service mounts only its own domain path/dataset so containers cannot read o
 ## Atomic DB-to-filesystem consistency (`pg_dump`)
 
 1. Run one ordered `backupPrepareCommand`:
+   - First check that each dataset in `homelab.backups.requiredMounts` is mounted at its path, and that each live path on the data pool is on that pool. If not, the backup fails before it stops a service. Without this check, `restic` saves the empty mount point folders and exits `0`.
+     The default list has the staged datasets, and photos, music, and documents when `paths` uses them. Add each other dataset that has irreplaceable data.
    - Stop `immich-server` briefly (~5–30s) while keeping `immich-postgres` running.
    - Run `pg_dump -Fc` (`set -euo pipefail`) to a `.part` file, verify with `pg_restore --list`, and atomically `mv` on exit `0`.
    - Take the ZFS snapshots and mount them read-only at a fixed staging path (`/run/restic-view/...`) so `restic` `--parent` matching works across runs.
