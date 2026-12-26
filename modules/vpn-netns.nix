@@ -155,15 +155,10 @@ in
         };
         description = ''
           Web UI ports in the VPN namespace that the host can reach. Each entry
-          makes a <name>-control-proxy socket on the same port of each listen address.
+          makes a <name>-control-proxy socket on the same port of 127.0.0.1 (BR-01).
         '';
       };
 
-      listenAddresses = lib.mkOption {
-        type = lib.types.listOf (lib.types.strMatching "127\\.0\\.0\\.1|10(\\.[0-9]{1,3}){3}");
-        default = [ "127.0.0.1" ];
-        description = "Host loopback and container bridge addresses for the control sockets (BR-01).";
-      };
     };
   };
 
@@ -260,6 +255,8 @@ in
       };
     });
 
+    # An app must not connect here directly: a socket on its bridge would open every VPN port to it.
+    # modules/app-networks.nix makes the paths to one port.
     # The sockets open after the VPN is ready and close when it stops (BR-02).
     systemd.sockets = lib.mapAttrs' (
       name: port:
@@ -280,9 +277,7 @@ in
         before = [ "shutdown.target" ];
         conflicts = [ "shutdown.target" ];
         socketConfig = {
-          ListenStream = map (address: "${address}:${toString port}") cfg.controlProxy.listenAddresses;
-          # Podman creates the bridge address only when a container uses the bridge.
-          FreeBind = true;
+          ListenStream = "127.0.0.1:${toString port}";
         };
       }
     ) cfg.controlProxy.ports;
