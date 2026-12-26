@@ -5,6 +5,7 @@
     ./hardware.nix
     ./storage.nix
     ../../modules/alerting.nix
+    ../../modules/app-networks.nix
     ../../modules/backups.nix
     ../../modules/bazarr.nix
     ../../modules/jellyfin.nix

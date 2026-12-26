@@ -66,6 +66,17 @@ let
     ''
   ) cfg.httpsBridges;
 
+  # Containers on these bridges can also use the listed host ports. This does not change their egress.
+  hostPortBridgeInputRules = lib.concatMapStrings (bridge: ''
+    iifname "${bridge.interface}" ip saddr ${bridge.subnet} ip daddr ${bridge.gateway} tcp dport ${formatNftRawSet (map toString (lib.unique bridge.tcpPorts))} accept
+  '') cfg.hostPortBridges;
+
+  # Traffic from the host to a published port is not forwarded, so the web UI continues to work.
+  isolatedBridgeForwardRules = lib.concatMapStrings (interface: ''
+    iifname "${interface}" drop
+    oifname "${interface}" drop
+  '') cfg.isolatedBridges;
+
   # Containers on these bridges can use the listed host ports only. Nothing is routed.
   controlBridgeInputRules = lib.concatMapStrings (bridge: ''
     iifname "${bridge.interface}" ip saddr ${bridge.subnet} ip daddr ${bridge.gateway} tcp dport ${formatNftRawSet (map toString bridge.tcpPorts)} accept
@@ -149,6 +160,10 @@ let
     (lib.optionalString (httpsBridgeInputRules != "") (
       "# Container DNS on the HTTPS-only bridges\n" + lib.removeSuffix "\n" httpsBridgeInputRules
     ))
+    (lib.optionalString (hostPortBridgeInputRules != "") (
+      "# ADR 0016: paths between apps, only from the bridge of the source app\n"
+      + lib.removeSuffix "\n" hostPortBridgeInputRules
+    ))
     (lib.optionalString (controlBridgeInputRules != "") (
       "# BR-02: control listeners, only from their own bridge\n"
       + lib.removeSuffix "\n" controlBridgeInputRules
@@ -161,7 +176,11 @@ let
   ];
 
   forwardRuleBlocks = [
-    # Keep this block first: the next block accepts established traffic.
+    # Keep these two blocks first: the next block accepts established traffic.
+    (lib.optionalString (isolatedBridgeForwardRules != "") (
+      "# ADR 0016: never route traffic into or out of an app bridge without internet access\n"
+      + lib.removeSuffix "\n" isolatedBridgeForwardRules
+    ))
     (lib.optionalString (controlBridgeForwardRules != "") (
       "# BR-02: never route traffic into or out of a control bridge\n"
       + lib.removeSuffix "\n" controlBridgeForwardRules
@@ -242,6 +261,27 @@ in
       description = "Container bridges with DNS on the gateway and egress only to TCP 443 on public IPv4 addresses.";
     };
 
+    hostPortBridges = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = bridgeOptions // {
+            tcpPorts = lib.mkOption {
+              type = lib.types.nonEmptyListOf lib.types.port;
+              description = "Host TCP ports on the bridge gateway that its containers can use.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      description = "Container bridges that can reach the listed host ports. Internet access is a separate setting.";
+    };
+
+    isolatedBridges = lib.mkOption {
+      type = lib.types.listOf lib.types.nonEmptyStr;
+      default = [ ];
+      description = "Container bridge interfaces that are never routed. The host can still open their published ports.";
+    };
+
     controlBridges = lib.mkOption {
       type = lib.types.listOf (
         lib.types.submodule {
@@ -319,9 +359,11 @@ in
           tailscaleInputRules
           jellyfinLanInputRule
           httpsBridgeInputRules
+          hostPortBridgeInputRules
           controlBridgeInputRules
         ];
         extraForwardRules = joinRuleBlocks [
+          isolatedBridgeForwardRules
           controlBridgeForwardRules
           httpsBridgeForwardRules
           mediaForwardRules

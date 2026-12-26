@@ -1,6 +1,6 @@
 # ADR 0016: One network for each app
 
-- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Not built.
+- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Step 1 is built.
 - Related rules: `BR-01`, `BR-02`
 - Related ADRs: [ADR 0005](0005-network-security-verification.md), [ADR 0009](0009-immich-photos.md), [ADR 0014](0014-torrent-control-plane-tcp-bridge.md)
 
@@ -131,7 +131,7 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 
 Each step is one issue, and each needs an independent security review.
 
-1. Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
+1. **Built** in [app-networks.nix](../../modules/app-networks.nix), with the test [vm-app-networks.nix](../../tests/vm-app-networks.nix). Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
 2. Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
 3. Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
 4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.
