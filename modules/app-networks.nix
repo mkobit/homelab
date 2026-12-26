@@ -16,8 +16,11 @@ let
     gateway = "10.89.${toString app.number}.1";
   };
 
+  # An app without a number runs in a network namespace, so it can only be a destination.
+  networked = lib.filterAttrs (_: app: app.number != null) cfg.apps;
+
   # A path exists only when both apps are enabled.
-  activePaths = lib.filter (path: cfg.apps ? ${path.source} && cfg.apps ? ${path.destination}) (
+  activePaths = lib.filter (path: networked ? ${path.source} && cfg.apps ? ${path.destination}) (
     lib.unique cfg.paths
   );
   pathsFrom = source: lib.filter (path: path.source == source) activePaths;
@@ -59,7 +62,7 @@ let
           "private"
         ]);
     in
-    if cfg.apps ? ${name} then
+    if networked ? ${name} then
       container.networks == [ (networkName name) ] && flags == [ ]
     else if container.networks == [ ] then
       lib.length flags == 1 && lib.all isNamespace flags
@@ -80,8 +83,8 @@ in
         lib.types.submodule {
           options = {
             number = lib.mkOption {
-              type = lib.types.ints.between 100 199;
-              description = "Third number of the bridge range 10.89.<number>.0/29. Each app needs a different one.";
+              type = lib.types.nullOr (lib.types.ints.between 100 199);
+              description = "Third number of the bridge range 10.89.<number>.0/29. Each app needs a different one. Use null for an app in the VPN namespace: it gets no bridge, and it can only be a destination.";
             };
             port = lib.mkOption {
               type = lib.types.port;
@@ -98,7 +101,29 @@ in
     };
 
     paths = lib.mkOption {
-      default = [ ];
+      default =
+        let
+          managers = [
+            "radarr"
+            "sonarr"
+            "lidarr"
+          ];
+        in
+        # Prowlarr writes its settings to the managers, and the managers search through Prowlarr.
+        lib.concatMap (manager: [
+          {
+            source = "prowlarr";
+            destination = manager;
+          }
+          {
+            source = manager;
+            destination = "prowlarr";
+          }
+          {
+            source = manager;
+            destination = "qbittorrent";
+          }
+        ]) managers;
       description = "The only connections between apps, from the source to the web UI port of the destination. A path to or from a disabled app has no effect.";
       type = lib.types.listOf (
         lib.types.submodule {
@@ -123,7 +148,7 @@ in
   config = {
     assertions = [
       {
-        assertion = lib.allUnique (lib.mapAttrsToList (_: app: app.number) cfg.apps);
+        assertion = lib.allUnique (lib.mapAttrsToList (_: app: app.number) networked);
         message = "homelab.appNetworks.apps must use a different number for each app (ADR 0016).";
       }
       {
@@ -142,9 +167,9 @@ in
     }) config.virtualisation.oci-containers.containers;
 
     homelab.firewall = {
-      httpsBridges = lib.mapAttrsToList bridge (lib.filterAttrs (_: app: app.internet) cfg.apps);
+      httpsBridges = lib.mapAttrsToList bridge (lib.filterAttrs (_: app: app.internet) networked);
       isolatedBridges = lib.mapAttrsToList (name: app: (bridge name app).interface) (
-        lib.filterAttrs (_: app: !app.internet) cfg.apps
+        lib.filterAttrs (_: app: !app.internet) networked
       );
       hostPortBridges = lib.filter (entry: entry.tcpPorts != [ ]) (
         lib.mapAttrsToList (
@@ -153,14 +178,14 @@ in
           // {
             tcpPorts = map (path: cfg.apps.${path.destination}.port) (pathsFrom name);
           }
-        ) cfg.apps
+        ) networked
       );
     };
 
     environment.etc = lib.mapAttrs' (
       name: app:
       lib.nameValuePair "containers/networks/${networkName name}.json" { source = networkFile name app; }
-    ) cfg.apps;
+    ) networked;
 
     virtualisation.oci-containers.containers = lib.mapAttrs (name: app: {
       networks = [ (networkName name) ];
@@ -168,7 +193,7 @@ in
       extraOptions = map (path: "--add-host=${path.destination}:${(bridge name app).gateway}") (
         pathsFrom name
       );
-    }) cfg.apps;
+    }) networked;
 
     systemd = {
       services =
@@ -181,7 +206,7 @@ in
               "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${networkName name}.json"
             ];
           }
-        ) cfg.apps
+        ) networked
         // lib.listToAttrs (
           map (
             path:

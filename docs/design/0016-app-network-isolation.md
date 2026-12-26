@@ -1,6 +1,6 @@
 # ADR 0016: One network for each app
 
-- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Step 1 is built.
+- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Steps 1 and 2 are built.
 - Related rules: `BR-01`, `BR-02`
 - Related ADRs: [ADR 0005](0005-network-security-verification.md), [ADR 0009](0009-immich-photos.md), [ADR 0014](0014-torrent-control-plane-tcp-bridge.md)
 
@@ -107,7 +107,7 @@ Bazarr --> its own gateway:7878 --> systemd proxy --> 127.0.0.1:7878 --> Radarr
 - **One list:** the path table becomes one Nix list of source, destination, and port. The networks, sockets, and firewall rules all come from it. A path exists only when both apps are enabled, so the enable toggles continue to work.
 - **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules. Each socket, also those for qBittorrent, has `BindsTo=` and `After=nftables.service`, because only the firewall protects it. The present `controlBridges` option also stops all internet access from its bridge, so the input ports need a separate option.
 - **Names:** a fixed host entry in each source container points, for example, `prowlarr` to its gateway. Settings that use a container name stay the same.
-- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change. The managers must change the qBittorrent address from `10.89.98.1` to a fixed host name. Prowlarr in VPN mode is an exception: it shares the namespace with qBittorrent, so these two apps are not separate. Do not add other gateways to the shared VPN listen addresses, because each address opens every VPN port.
+- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change. The managers must change the qBittorrent address from `10.89.98.1` to a fixed host name. Prowlarr in VPN mode is an exception: it shares the namespace with qBittorrent, so these two apps are not separate. Its proxy connects to the loopback control socket of ADR 0014. The control sockets listen on loopback only, because another address would open every VPN port.
 - **Bazarr:** it gets its own bridge, with paths to Radarr and Sonarr and TCP 443. It does not join a manager network.
 - **Immich:** Postgres and Valkey use one internal network with the server, and need fixed host entries if that network has no DNS. ML also joins it, and needs its own bridge with TCP 443 if it downloads models. The server also has its own normal bridge for its web UI. No other app joins these networks.
 - **Default bridge:** no app uses `podman0`. An evaluation check rejects a container without an explicit network.
@@ -132,7 +132,7 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 Each step is one issue, and each needs an independent security review.
 
 1. **Built** in [app-networks.nix](../../modules/app-networks.nix), with the test [vm-app-networks.nix](../../tests/vm-app-networks.nix). Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
-2. Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
+2. **Built.** Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
 3. Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
 4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.
 

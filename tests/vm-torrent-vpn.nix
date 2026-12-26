@@ -319,15 +319,16 @@ pkgs.testers.runNixOSTest {
     with subtest("Managers and host processes reach the control listeners"):
         for port in [8080, 9696]:
             nas.succeed(connect("127.0.0.1", port))
-            nas.succeed(connect("10.89.98.1", port, radarr))
+            nas.succeed(connect("10.89.103.1", port, radarr))
+        nas.succeed(connect("qbittorrent", 8080, radarr))
+        nas.succeed(connect("prowlarr", 9696, radarr))
 
     with subtest("Other bridges, LAN, WAN, and VPN peers cannot reach the control listeners"):
-        # The podman-arr container has the same network as default-mode Prowlarr.
-        for network, interface in [("podman-arr", "podman-arr"), ("podman", "podman0")]:
-            assert_blocked(nas, interface, "10.89.98.1", 8080, f"{run_fixture} {network} {fixture_image}")
+        for network, interface in [("app-sonarr", "br-sonarr"), ("podman", "podman0")]:
+            assert_blocked(nas, interface, "10.89.103.1", 8080, f"{run_fixture} {network} {fixture_image}")
         for gateway, peer_if, nas_if in [("192.168.1.1", "eth2", "eth1"), ("192.168.2.2", "eth1", "eth2")]:
-            vpn_peer.succeed(f"ip route replace 10.89.98.1/32 via {gateway} dev {peer_if}")
-            assert_blocked(vpn_peer, nas_if, "10.89.98.1", 8080)
+            vpn_peer.succeed(f"ip route replace 10.89.103.1/32 via {gateway} dev {peer_if}")
+            assert_blocked(vpn_peer, nas_if, "10.89.103.1", 8080)
         assert_blocked(vpn_peer, "wg0", "10.200.0.2", 8080, netns="ip netns exec vpn")
 
     with subtest("Manager egress is limited to TCP 443 on public addresses"):
@@ -341,7 +342,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed(connect(public_ip, 443, radarr))
         for address, port in [(public_ip, 8443), *((ip, 443) for ip in private_ips)]:
             nas.succeed(connect(address, port))
-            assert_blocked(nas, "podman-arr", address, port, radarr)
+            assert_blocked(nas, "br-radarr", address, port, radarr)
 
     with subtest("IPv6 disabled in netns/vpn"):
         assert nas.succeed("ip netns exec vpn sysctl -n net.ipv6.conf.all.disable_ipv6").strip() == "1"
@@ -403,7 +404,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl is-active --quiet fake-qbt.service")
         nas.wait_until_fails("systemctl is-active --quiet held-stream.service", timeout=10)
         nas.fail(connect("127.0.0.1", 8080))
-        nas.fail(connect("10.89.98.1", 8080, radarr))
+        nas.fail(connect("10.89.103.1", 8080, radarr))
         # The leak check is skipped, and it does not start the VPN.
         nas.succeed("systemctl start vpn-ip-leak-check.service")
         nas.wait_until_succeeds("journalctl -u vpn-ip-leak-check | grep -q \"Skipped due to 'exec-condition'\"", timeout=30)
@@ -430,7 +431,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("The control listeners return with the VPN"):
         nas.succeed("systemctl start wg-netns.service")
-        nas.succeed(connect("10.89.98.1", 8080, radarr))
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
 
     with subtest("The control listeners are closed while the firewall is not loaded"):
         # The proxy is active after the connection above, and it also holds the listening socket.
@@ -438,6 +439,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl stop nftables.service")
         nas.fail("ss -Hltn 'sport = :8080' | grep .")
         nas.succeed("systemctl start nftables.service qbt-control-proxy.socket")
-        nas.succeed(connect("10.89.98.1", 8080, radarr))
+        nas.wait_for_unit("app-path-radarr-qbittorrent.socket")
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
   '';
 }

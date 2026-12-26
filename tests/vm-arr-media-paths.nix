@@ -109,18 +109,31 @@ pkgs.testers.runNixOSTest {
     let
       inherit (nodes.nas.virtualisation.oci-containers) containers;
       inherit (containers) prowlarr qbittorrent;
+      pathSockets = pkgs.lib.filter (pkgs.lib.hasPrefix "app-path-") (
+        builtins.attrNames nodes.nas.systemd.sockets
+      );
     in
+    # The full list of paths between apps (ADR 0016).
+    assert
+      pathSockets == [
+        "app-path-lidarr-prowlarr"
+        "app-path-lidarr-qbittorrent"
+        "app-path-prowlarr-lidarr"
+        "app-path-prowlarr-radarr"
+        "app-path-prowlarr-sonarr"
+        "app-path-radarr-prowlarr"
+        "app-path-radarr-qbittorrent"
+        "app-path-sonarr-prowlarr"
+        "app-path-sonarr-qbittorrent"
+      ];
     # Default placement: Prowlarr is outside the VPN on loopback, and qBittorrent stays inside.
-    assert prowlarr.ports == [ "127.0.0.1:9696:9696" ] && prowlarr.extraOptions == [ ];
-    # Only the managers attach to the control bridge, and they always require a sign-in.
-    assert prowlarr.networks == [ "podman-arr" ] && qbittorrent.networks == [ ];
+    assert prowlarr.ports == [ "127.0.0.1:9696:9696" ];
+    # Each app has its own network, and the managers always require a sign-in.
+    assert prowlarr.networks == [ "app-prowlarr" ] && qbittorrent.networks == [ ];
     assert pkgs.lib.all
       (
         name:
-        containers.${name}.networks == [
-          "podman-arr"
-          "podman-arr-ctrl"
-        ]
+        containers.${name}.networks == [ "app-${name}" ]
         && containers.${name}.environment."${pkgs.lib.toUpper name}__AUTH__REQUIRED" == "Enabled"
       )
       [
@@ -151,6 +164,7 @@ pkgs.testers.runNixOSTest {
               nas.succeed(f"podman exec {service} wget -q -T 5 -O - http://prowlarr:9696/ping | grep -qx pong")
               nas.succeed(f"podman exec {service} httpd -p {ports[service]} -h /data/{library}")
               nas.succeed(f"curl -sf --max-time 5 http://127.0.0.1:{ports[service]}/private")
+              nas.succeed(f"podman exec prowlarr wget -q -T 5 -O - http://{service}:{ports[service]}/private")
               container = f"podman exec --user 1000:1000 {service}"
               nas.succeed(
                   f"{container} cp /data/downloads/source /data/{library}/imported"
@@ -172,7 +186,7 @@ pkgs.testers.runNixOSTest {
       with subtest("Managers start after a prune removes the unused networks"):
           nas.succeed("systemctl stop podman-prowlarr")
           nas.succeed("podman system prune -f")
-          nas.fail("podman network exists podman-arr")
+          nas.fail("podman network exists app-radarr")
           nas.succeed("systemctl start podman-radarr")
 
       with subtest("default manager staging stays writable"):
