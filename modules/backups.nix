@@ -28,6 +28,22 @@ let
     in
     "${cfg.prepare.stagingRoot}/${lib.removePrefix poolPrefix dataset}";
 
+  # True when one path contains the other, or when they are the same.
+  overlaps =
+    a: b:
+    let
+      slash = path: "${lib.removeSuffix "/" path}/";
+    in
+    lib.hasPrefix (slash a) (slash b) || lib.hasPrefix (slash b) (slash a);
+
+  # Backup paths that contain live data of the pool. The staged copies have a different root.
+  livePoolPaths = lib.filter (overlaps defaultDataRoot) cfg.paths;
+
+  # Normal mount point of a dataset: <data pool mount point>/<dataset name without the pool>.
+  livePath =
+    dataset:
+    lib.removeSuffix "/" "${lib.removeSuffix "/" defaultDataRoot}/${lib.concatStringsSep "/" (lib.tail (lib.splitString "/" dataset))}";
+
   forbiddenRoots = [
     "/media"
     "/movies"
@@ -97,6 +113,61 @@ let
     '') stagedDatasets;
   };
 
+  # An empty mount point folder on the boot disk looks like a good backup with no files.
+  mountCheck = ''
+    mount_error=0
+    fail_mount() {
+      echo "ERROR: $1. The backup stopped." >&2
+      mount_error=1
+    }
+  ''
+  + lib.concatStrings (
+    lib.mapAttrsToList (path: dataset: ''
+      if [[ "$(findmnt --noheadings --raw --output SOURCE,FSTYPE --mountpoint ${lib.escapeShellArg path})" != ${lib.escapeShellArg "${dataset} zfs"} ]]; then
+        fail_mount ${lib.escapeShellArg "The ZFS dataset ${dataset} is not mounted at ${path}"}
+      fi
+    '') cfg.requiredMounts
+  )
+  + lib.optionalString (livePoolPaths != [ ]) ''
+    live_paths=(${lib.escapeShellArgs livePoolPaths})
+    for path in "''${live_paths[@]}"; do
+      # restic skips a missing path and exits with 0. Only the prepare step can make a folder later.
+      parent="$path"
+      if [[ "$path" == ${lib.escapeShellArg cfg.prepare.dumpDir} ]]; then
+        while [[ ! -e "$parent" ]]; do parent="$(dirname "$parent")"; done
+      elif [[ ! -e "$path" ]]; then
+        fail_mount "The backup path $path does not exist"
+        continue
+      fi
+      # A path above the pool is not on the pool itself. The dataset check below covers it.
+      [[ "$path/" == ${lib.escapeShellArg "${lib.removeSuffix "/" defaultDataRoot}/"}* ]] || continue
+      source="$(findmnt --noheadings --raw --output SOURCE,FSTYPE --target "$parent")" || true
+      if [[ "$source" != *" zfs" || "''${source%%[/ ]*}" != ${lib.escapeShellArg dataPoolName} ]]; then
+        fail_mount "The backup path $path is not on the ZFS pool "${lib.escapeShellArg dataPoolName}
+      fi
+    done
+    # Also find datasets that are not in requiredMounts. An excluded dataset can be unmounted.
+    excluded=(${lib.escapeShellArgs cfg.exclude})
+    datasets="$(zfs list -H -r -t filesystem -o name,canmount,mounted,mountpoint ${lib.escapeShellArg dataPoolName})" ||
+      fail_mount "Cannot list the datasets of the ZFS pool "${lib.escapeShellArg dataPoolName}
+    while IFS=$'\t' read -r dataset canmount mounted mountpoint; do
+      [[ "$canmount" == on && "$mounted" != yes ]] || continue
+      for path in "''${excluded[@]}"; do
+        [[ "$mountpoint/" != "$path/"* ]] || continue 2
+      done
+      for path in "''${live_paths[@]}"; do
+        if [[ "$mountpoint/" == "''${path%/}/"* || "$path/" == "$mountpoint/"* ]]; then
+          fail_mount "The ZFS dataset $dataset is not mounted at $mountpoint"
+        fi
+      done
+    done <<<"$datasets"
+  ''
+  + ''
+    ((mount_error == 0)) || exit 1
+  '';
+
+  mountCheckNeeded = cfg.requiredMounts != { } || livePoolPaths != [ ];
+
   prepareScript = pkgs.writeShellApplication {
     name = "homelab-restic-prepare";
     runtimeInputs = [
@@ -104,15 +175,21 @@ let
       postgresPkg
       pkgs.sqlite
       pkgs.systemd
+      pkgs.util-linux
+      pkgs.zfs
     ];
-    text = ''
-      # Dumps contain password data, so only root can read new files.
-      umask 077
-      mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
-    ''
-    + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
-    + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
+    # Check the mounts first, so a missing pool does not stop the application service.
+    text =
+      lib.optionalString mountCheckNeeded mountCheck + lib.optionalString cfg.prepare.enable dumpAndStage;
   };
+
+  dumpAndStage = ''
+    # Dumps contain password data, so only root can read new files.
+    umask 077
+    mkdir -p ${lib.escapeShellArg cfg.prepare.dumpDir}
+  ''
+  + lib.concatStrings (lib.mapAttrsToList sqliteDump cfg.prepare.sqliteBackups)
+  + (if cfg.prepare.postgresql then postgresDumpAndStage else stageCommand);
 
   stageCommand = lib.optionalString (stagedDatasets != [ ]) (lib.getExe stageScript);
 
@@ -251,6 +328,12 @@ in
       description = "Systemd timer configuration for scheduled backups.";
     };
 
+    requiredMounts = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "ZFS datasets that must be mounted before each backup, as mount point = dataset. The backup fails if one is missing (BR-05). The module adds the datasets in prepare.zfsDatasets, and photos, music, and documents when paths uses them. Your entries add to this list. The backup also finds other unmounted datasets of the live paths, but not those with canmount=noauto or a legacy mount point, so add these here.";
+    };
+
     prepare = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -312,6 +395,21 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    homelab.backups.requiredMounts = lib.listToAttrs (
+      map (dataset: lib.nameValuePair (livePath dataset) (lib.mkDefault dataset)) (
+        lib.unique (
+          stagedDatasets
+          ++ lib.filter (dataset: lib.any (overlaps (livePath dataset)) cfg.paths) (
+            map (name: "${dataPoolName}/${name}") [
+              "photos"
+              "music"
+              "documents"
+            ]
+          )
+        )
+      )
+    );
+
     homelab.backups.prepare.sqliteBackups = lib.mkIf (config.homelab.navidrome.enable or false) {
       navidrome = "${config.homelab.navidrome.dataDir}/navidrome.db";
     };
@@ -329,7 +427,9 @@ in
       repository = lib.mkIf (cfg.repository != null) cfg.repository;
       repositoryFile = lib.mkIf (cfg.repositoryFile != null) cfg.repositoryFile;
       environmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
-      backupPrepareCommand = lib.mkIf cfg.prepare.enable "${prepareScript}/bin/homelab-restic-prepare";
+      backupPrepareCommand = lib.mkIf (
+        cfg.prepare.enable || mountCheckNeeded
+      ) "${prepareScript}/bin/homelab-restic-prepare";
       backupCleanupCommand = lib.mkIf (
         stagedDatasets != [ ]
       ) "${cleanupScript}/bin/homelab-restic-cleanup";
@@ -345,6 +445,17 @@ in
       {
         assertion = (config.services.restic.backups.${cfg.backupName}.pruneOpts or [ ]) == [ ];
         message = "services.restic.backups.${cfg.backupName}.pruneOpts must remain empty for append-only B2 Object Lock safety (ADR 0004, BR-06)";
+      }
+      {
+        assertion = lib.all (
+          path:
+          !(lib.any (part: lib.hasInfix part "${path}/") [
+            "//"
+            "/./"
+            "/../"
+          ])
+        ) (map (lib.removeSuffix "/") cfg.paths);
+        message = "homelab.backups.paths must not contain //, /./, or /../, because the mount checks compare the paths as text (BR-05)";
       }
       {
         assertion = !(builtins.any isForbiddenPath cfg.paths);

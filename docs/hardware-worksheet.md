@@ -86,6 +86,8 @@ Buy hardware in three phases so OS bring-up and burn-in complete before irreplac
 Use disko for the OS NVMe. Keep `homelab.storage.dataPoolDevices` empty for the bare-metal NAS.
 The optional disko definition for the HDD pool is active only when this list contains devices.
 After the HDD burn-in checks, the human operator creates the data pool manually.
+Then set `homelab.storage.dataPoolMountpoint` to the mount point of the pool. NixOS imports the pool at each boot only if this option is set.
+After an OS reinstall with a different host ID, the import fails and sends an alert. Run `zpool import -f` one time.
 Keep `copies=1` on the pool's root dataset and inherit it on its child datasets.
 Use periodic `fstrim` for the mounted NVMe file systems and keep ZFS `autotrim` off for the HDD pool.
 

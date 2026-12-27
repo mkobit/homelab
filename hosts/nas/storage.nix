@@ -26,7 +26,7 @@
     dataPoolMountpoint = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Base mountpoint for the ZFS data pool, left unset before procurement.";
+      description = "Base mountpoint for the ZFS data pool. Set it after you create the pool. NixOS then imports the pool at boot.";
     };
   };
 

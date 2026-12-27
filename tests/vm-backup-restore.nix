@@ -128,6 +128,10 @@ pkgs.testers.runNixOSTest {
   nodes.nas_live =
     { pkgs, ... }:
     {
+      boot.supportedFilesystems = [ "zfs" ];
+      boot.zfs.forceImportRoot = false;
+      networking.hostId = "deadbee0";
+
       imports = [
         storageModule
         backupsModule
@@ -143,7 +147,10 @@ pkgs.testers.runNixOSTest {
           environmentFile = null;
           initialize = true;
           # Include the full pool, to prove that the excludes keep replaceable media out (BR-05).
-          paths = [ "/srv/media/pool" ];
+          paths = [
+            "/srv/media/pool"
+            "/srv/media/pool/documents/papers"
+          ];
           prepare.postgresql = false;
         };
       };
@@ -238,7 +245,15 @@ pkgs.testers.runNixOSTest {
     with subtest("BR-05: excludes apply only to replaceable media and caches, in staged and live backups"):
         nas_live.wait_for_unit("multi-user.target")
         nas_live.succeed("echo test-only > /run/restic-password")
+        nas_live.succeed("truncate -s 512M /var/lib/tank.img")
+        nas_live.succeed("zpool create -m /srv/media/pool tank /var/lib/tank.img")
+        for dataset in ("photos", "music", "documents"):
+            nas_live.succeed(f"zfs create tank/{dataset}")
+        nas_live.succeed("zfs create tank/media")
         add_files(nas_live, "/srv/media/pool")
+        nas_live.fail("systemctl start restic-backups-offsite.service")
+        nas_live.succeed("journalctl -u restic-backups-offsite.service | grep '/srv/media/pool/documents/papers does not exist'")
+        nas_live.succeed("mkdir /srv/media/pool/documents/papers")
         nas_live.succeed("systemctl start restic-backups-offsite.service")
         live_files = nas_live.succeed(
             "RESTIC_REPOSITORY=/var/lib/restic-repo RESTIC_PASSWORD_FILE=/run/restic-password restic ls latest"
@@ -310,5 +325,49 @@ pkgs.testers.runNixOSTest {
         nas.succeed("zfs release test tank/documents@restic-staging")
         nas.succeed("systemctl start restic-backups-offsite.service")
         assert nas.succeed(count_snapshots).strip() == "2", "The recovery run must make a backup"
+
+    # Each case leaves an empty folder at the mount point. restic saves such a live folder with exit code 0.
+    def assert_no_backup(machine, password_file, reason):
+        count = (
+            f"RESTIC_REPOSITORY=/var/lib/restic-repo RESTIC_PASSWORD_FILE={password_file} "
+            "restic snapshots --json | grep -o short_id | wc -l"
+        )
+        before = machine.succeed(count)
+        cursor = machine.succeed("journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        machine.fail("systemctl start restic-backups-offsite.service")
+        log = machine.succeed(f"journalctl -u restic-backups-offsite.service --after-cursor='{cursor}'")
+        assert reason in log, f"Expected {reason!r} in the journal: {log}"
+        assert machine.succeed(count) == before, "The backup saved an empty folder"
+
+    staged = (nas, "/run/secrets/restic-password")
+    live = (nas_live, "/run/restic-password")
+
+    with subtest("BR-05: the backup fails when one dataset is not mounted, and does not stop the service"):
+        nas.succeed("zfs unmount tank/documents && mkdir -p /tank/documents")
+        started = nas.succeed("systemctl show -p ActiveEnterTimestampMonotonic immich-server.service")
+        assert_no_backup(*staged, "tank/documents is not mounted at /tank/documents")
+        assert nas.succeed("systemctl show -p ActiveEnterTimestampMonotonic immich-server.service") == started
+        nas.succeed("zfs mount tank/documents")
+
+        nas_live.succeed("zfs unmount tank/photos && mkdir -p /srv/media/pool/photos")
+        assert_no_backup(*live, "tank/photos is not mounted at /srv/media/pool/photos")
+        nas_live.succeed("zfs mount tank/photos")
+
+        # This dataset is not in the configuration.
+        nas_live.succeed("zfs create tank/keepers && zfs unmount tank/keepers && mkdir -p /srv/media/pool/keepers")
+        assert_no_backup(*live, "tank/keepers is not mounted at /srv/media/pool/keepers")
+        nas_live.succeed("zfs mount tank/keepers")
+
+        # Replaceable media is not in the backup, so it must not stop the backup.
+        nas_live.succeed("zfs unmount tank/media && systemctl start restic-backups-offsite.service")
+        nas_live.succeed("zfs mount tank/media")
+
+    with subtest("BR-05: the backup fails when the pool is not imported, and works again after the import"):
+        for machine, root, target in ((nas, "/tank", staged), (nas_live, "/srv/media/pool", live)):
+            machine.succeed("zpool export tank")
+            machine.succeed(f"mkdir -p {root}/photos {root}/music {root}/documents")
+            assert_no_backup(*target, f"tank/photos is not mounted at {root}/photos")
+            machine.succeed("zpool import -d /var/lib tank")
+            machine.succeed("systemctl start restic-backups-offsite.service")
   '';
 }

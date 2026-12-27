@@ -30,7 +30,7 @@ Versions are from [images.json](../../config/images.json). ADR 0009 names no Imm
 | App | OIDC | Trusted header or external sign-in | Later versions |
 | :--- | :--- | :--- | :--- |
 | Immich 4.0.1 | [Yes, web and phone app](https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/administration/oauth.md) | None found in the documentation | Also has [passkeys](https://github.com/immich-app/immich/releases/tag/v4.0.0) |
-| Jellyfin 10.11.11 | No, plugin only (see below) | None found. [LDAP plugin](https://jellyfin.org/docs/general/server/plugins/) | No change found in the 12.x notes |
+| Jellyfin 12.4 | No, plugin only (see below) | None found. [LDAP plugin](https://jellyfin.org/docs/general/server/plugins/) | Pinned version is the latest |
 | Navidrome 0.65.0 | No | [Header from trusted addresses](https://www.navidrome.org/docs/usage/integration/authentication/), off in this repository | [0.66.0](https://github.com/navidrome/navidrome/releases/tag/v0.66.0) adds OIDC with a [plugin](https://github.com/navidrome/oidc-plugin) at 0.0.2 that asks for a new maintainer |
 | Radarr 5.28.0 | [No](https://github.com/Radarr/Radarr/blob/v5.28.0.10274/src/NzbDrone.Core/Authentication/AuthenticationType.cs) | `External` [turns the app sign-in off](https://wiki.servarr.com/radarr/faq) | 7.1.2 has OIDC for [one allowed user](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Http/Authentication/AuthenticationBuilderExtensions.cs) |
 | Sonarr 4.0.20 | [No](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Authentication/AuthenticationType.cs) | `External` | [5.0 pre-release has OIDC](https://github.com/Sonarr/Sonarr/blob/v5.0.0.3190/src/NzbDrone.Core/Authentication/AuthenticationType.cs) |
@@ -38,7 +38,7 @@ Versions are from [images.json](../../config/images.json). ADR 0009 names no Imm
 | qBittorrent 5.3.2 | No. [Password or API key](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.2/src/webui/webapplication.cpp) | Can skip sign-in for localhost or listed subnets | Pinned version is the latest |
 | Bazarr 1.6.3 | [Yes, with a required list of allowed Google user IDs](https://github.com/morpheus65535/bazarr/blob/v1.6.3/bazarr/app/oidc.py) | Sign-in can be off | - |
 
-**Jellyfin plugin**: the [original SSO plugin](https://github.com/9p4/jellyfin-plugin-sso) is archived. The most active fork found, [MaxRink](https://github.com/MaxRink/jellyfin-plugin-sso/releases), put its security fixes of November 2026 in releases for Jellyfin 12 only. Do not add a plugin to the 10.11 server.
+**Jellyfin plugin**: the [original SSO plugin](https://github.com/9p4/jellyfin-plugin-sso) is archived. The most active fork found, [MaxRink](https://github.com/MaxRink/jellyfin-plugin-sso/releases), put its security fixes of November 2026 in releases for Jellyfin 12 only. Do not add a plugin: this decision does not need one.
 
 **Danger of headers and `External`**: an app that trusts a header, or has no sign-in, accepts any client that can open its port. Tailscale Serve [removes forged identity headers](https://tailscale.com/docs/features/tailscale-serve), but another container or a host process can go around Serve. Separate app networks (`homelab-jmk`) stop only some of these paths. Do not use either method.
 
