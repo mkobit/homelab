@@ -265,12 +265,14 @@ in
       name: port:
       lib.nameValuePair "${name}-control-proxy" {
         description = "Control sockets for the ${name} web UI inside netns/${cfg.namespace}";
-        wantedBy = [ "wg-netns.service" ];
-        # Only the firewall limits who can connect, so the sockets also need it.
-        bindsTo = [
+        wantedBy = [
           "wg-netns.service"
           "nftables.service"
         ];
+        # Starting the firewall must not start a VPN that the operator stopped.
+        requisite = [ "wg-netns.service" ];
+        partOf = [ "wg-netns.service" ];
+        bindsTo = [ "nftables.service" ];
         after = [
           "wg-netns.service"
           "nftables.service"

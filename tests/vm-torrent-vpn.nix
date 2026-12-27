@@ -437,7 +437,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl is-active --quiet qbt-control-proxy.service")
         nas.succeed("systemctl stop nftables.service")
         nas.fail("ss -Hltn 'sport = :8080' | grep .")
-        nas.succeed("systemctl start nftables.service qbt-control-proxy.socket")
+        nas.succeed("systemctl start nftables.service")
         nas.succeed(connect("10.89.98.1", 8080, radarr))
   '';
 }

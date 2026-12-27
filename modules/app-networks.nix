@@ -175,6 +175,12 @@ in
         lib.mapAttrs' (
           name: app:
           lib.nameValuePair "podman-${name}" {
+            # These bridges are routable. Stop each app before its traffic filters go away.
+            bindsTo = [ "nftables.service" ];
+            after = [ "nftables.service" ];
+            wantedBy =
+              lib.optional config.virtualisation.oci-containers.containers.${name}.autoStart
+                "nftables.service";
             restartTriggers = [ (networkFile name app) ];
             # A Podman prune deletes unused networks, so restore the file before each start.
             serviceConfig.ExecStartPre = lib.mkBefore [

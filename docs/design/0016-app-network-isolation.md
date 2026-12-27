@@ -124,7 +124,7 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 4. An unlisted port on a permitted destination fails, and the reverse direction fails unless it is in the table.
 5. A port published on a host address stays closed to other containers.
 6. With one app disabled, its network and sockets do not exist.
-7. If the firewall fails to load, the sockets do not start.
+7. Stop the firewall. Each app on a managed bridge and each proxy socket must stop. If the firewall fails to load, they must stay stopped. Start the firewall again. Apps with automatic startup and their paths must return. VPN control sockets return only when the VPN is active.
 8. Each app resolves the names of its permitted destinations, and no other app names.
 
 ## Implementation steps

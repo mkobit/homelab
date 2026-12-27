@@ -267,8 +267,10 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl start podman-beta.service")
         nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
 
-    with subtest("The sockets are closed while the firewall is not loaded"):
+    with subtest("Apps and sockets stop with the firewall and recover when it starts"):
         nas.succeed("systemctl stop nftables.service")
+        for name in ports:
+            nas.fail(f"podman ps --format '{{{{.Names}}}}' | grep -Fx {name}")
         nas.fail("systemctl is-active --quiet app-path-alpha-beta.socket")
         nas.fail("ss -Hltn 'sport = :9112' | grep -F 10.89.111.1")
         nas.succeed(
@@ -277,6 +279,8 @@ pkgs.testers.runNixOSTest {
             ">/run/systemd/system/nftables.service.d/fail.conf && systemctl daemon-reload"
         )
         nas.fail("systemctl start app-path-alpha-beta.socket")
+        nas.fail("systemctl start podman-alpha.service")
+        nas.fail("podman ps --format '{{.Names}}' | grep -Fx alpha")
         nas.succeed("rm -r /run/systemd/system/nftables.service.d && systemctl daemon-reload")
         nas.succeed("systemctl start nftables.service")
         nas.wait_for_unit("app-path-alpha-beta.socket")
