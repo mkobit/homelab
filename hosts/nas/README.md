@@ -6,7 +6,7 @@ This directory composes the service modules into the base NAS host. It keeps har
 
 ## Interface
 
-- `default.nix` imports the hardware, storage, and service modules. It does not import `modules/firewall.nix`; the flake adds that module. [hosts/nas/default.nix:imports] [flake.nix:nasModules]
+- `default.nix` imports the hardware, storage, and service modules. The app network module imports the firewall module. [hosts/nas/default.nix:imports] [modules/app-networks.nix:imports]
 - `homelab.storage.bootDevice`, `dataPoolName` (default `tank`), `dataPoolDevices`, and `dataPoolMountpoint` describe storage. [hosts/nas/storage.nix:options.homelab.storage]
 - `homelab.ups.enable` turns on NUT protection for one CyberPower UPS model. [hosts/nas/hardware.nix:ups.enable]
 - `homelab.openrgb.enable` turns off the RGB LEDs at startup. [hosts/nas/hardware.nix:openrgb.enable]

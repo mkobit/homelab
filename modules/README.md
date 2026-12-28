@@ -8,6 +8,7 @@ Each file is one NixOS module. [The NAS host](../hosts/nas/README.md) imports mo
 
 | Module | Options or effect | Citation |
 | --- | --- | --- |
+| App networks | `homelab.appNetworks.*`, one bridge for each app and the paths between apps | [modules/app-networks.nix:options.homelab.appNetworks] |
 | Backups | `homelab.backups.*`, on by default | [modules/backups.nix:options.homelab.backups] |
 | Bazarr | `homelab.bazarr.*`, loopback port 6767 | [modules/bazarr.nix:options.homelab.bazarr] |
 | Firewall | `homelab.firewall.*`, `nftables` table `homelab-fw` | [modules/firewall.nix:options.homelab.firewall] [modules/firewall.nix:homelab-fw] |
@@ -48,6 +49,10 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - UDP 41641 is open on all interfaces while `lanInterfaces` is empty and `wanInterfaces` is empty. [modules/firewall.nix:lanUdp41641Rule]
 - Forwarded traffic from a VPN bridge is dropped, except UDP to the set VPN endpoints. [modules/firewall.nix:vpnEndpointForwardRules] [modules/firewall.nix:vpnBridgeInterfaces]
 - Two data devices give a `mirror`; three or more give `raidz1`. [modules/storage-zfs.nix:poolMode]
+- Each container needs its own network. Bazarr is a temporary exception. [modules/app-networks.nix:hasOwnNetwork] [modules/app-networks.nix:defaultNetworkAllowed]
+- An app can open another app only if `homelab.appNetworks.paths` lists the pair and both apps are enabled. [modules/app-networks.nix:activePaths]
+- The app, control, and LAN sockets listen only while `nftables.service` is active. [modules/app-networks.nix:bindsTo] [modules/vpn-netns.nix:nftables.service] [modules/jellyfin.nix:nftables.service]
+- A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects

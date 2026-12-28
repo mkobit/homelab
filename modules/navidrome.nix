@@ -17,6 +17,8 @@ let
       "/${config.homelab.storage.dataPoolName or "tank"}";
 in
 {
+  imports = [ ./app-networks.nix ];
+
   options.homelab.navidrome = {
     enable = lib.mkEnableOption "Navidrome music server OCI container";
 
@@ -124,6 +126,11 @@ in
           ];
         };
       };
+    };
+
+    homelab.appNetworks.apps.navidrome = {
+      number = 102;
+      inherit (cfg) port;
     };
 
     homelab.tailscaleSidecars.navidrome = lib.mkIf cfg.tailscaleSidecar.enable {

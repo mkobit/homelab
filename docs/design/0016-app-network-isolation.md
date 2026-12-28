@@ -1,6 +1,6 @@
 # ADR 0016: One network for each app
 
-- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Not built.
+- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Step 1 is built.
 - Related rules: `BR-01`, `BR-02`
 - Related ADRs: [ADR 0005](0005-network-security-verification.md), [ADR 0009](0009-immich-photos.md), [ADR 0014](0014-torrent-control-plane-tcp-bridge.md)
 
@@ -124,14 +124,14 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 4. An unlisted port on a permitted destination fails, and the reverse direction fails unless it is in the table.
 5. A port published on a host address stays closed to other containers.
 6. With one app disabled, its network and sockets do not exist.
-7. If the firewall fails to load, the sockets do not start.
+7. Stop the firewall. Each app on a managed bridge and each proxy socket must stop. If the firewall fails to load, they must stay stopped. Start the firewall again. Apps with automatic startup and their paths must return. VPN control sockets return only when the VPN is active.
 8. Each app resolves the names of its permitted destinations, and no other app names.
 
 ## Implementation steps
 
 Each step is one issue, and each needs an independent security review.
 
-1. Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
+1. **Built** in [app-networks.nix](../../modules/app-networks.nix), with the test [vm-app-networks.nix](../../tests/vm-app-networks.nix). Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
 2. Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
 3. Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
 4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.

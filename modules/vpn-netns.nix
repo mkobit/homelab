@@ -233,7 +233,11 @@ in
         description = "TCP proxy to the ${name} web UI inside netns/${cfg.namespace}";
         # Requisite, not Requires: a connection must not start a stopped VPN.
         requisite = [ "wg-netns.service" ];
-        partOf = [ "wg-netns.service" ];
+        # The proxy also holds the listening socket, so it must stop with the socket unit.
+        partOf = [
+          "wg-netns.service"
+          "${name}-control-proxy.socket"
+        ];
         after = [ "wg-netns.service" ];
         serviceConfig = {
           NetworkNamespacePath = netnsPath;
@@ -261,9 +265,18 @@ in
       name: port:
       lib.nameValuePair "${name}-control-proxy" {
         description = "Control sockets for the ${name} web UI inside netns/${cfg.namespace}";
-        wantedBy = [ "wg-netns.service" ];
-        bindsTo = [ "wg-netns.service" ];
-        after = [ "wg-netns.service" ];
+        wantedBy = [
+          "wg-netns.service"
+          "nftables.service"
+        ];
+        # Starting the firewall must not start a VPN that the operator stopped.
+        requisite = [ "wg-netns.service" ];
+        partOf = [ "wg-netns.service" ];
+        bindsTo = [ "nftables.service" ];
+        after = [
+          "wg-netns.service"
+          "nftables.service"
+        ];
         # The default Before=sockets.target makes an ordering cycle with wg-netns.service.
         unitConfig.DefaultDependencies = false;
         before = [ "shutdown.target" ];
