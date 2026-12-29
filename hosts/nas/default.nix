@@ -22,6 +22,13 @@
 
   networking.hostName = lib.mkDefault "nas";
 
+  # Reserve the numbers of the media apps also while all apps are off. If not, the first person's
+  # account gets the same number, and that person could later read the API keys.
+  users = (import ../../lib/linuxserver.nix).account {
+    uid = config.homelab.torrentStack.puid;
+    gid = config.homelab.torrentStack.pgid;
+  };
+
   # Placeholder 8-character hex host ID required by ZFS; replace with a unique ID on bare metal.
   networking.hostId = lib.mkDefault "deadbeef";
 

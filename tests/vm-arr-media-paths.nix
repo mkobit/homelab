@@ -234,7 +234,7 @@ pkgs.testers.runNixOSTest {
           root = [options for _, target, _, options, *_ in mounts if target == "/"][-1]
           assert "ro" in root.split(","), f"{name} can write to its system files: {root}"
 
-      with subtest("A person cannot get the user number of the apps"):
+      with subtest("The apps have a locked account"):
           account = nas.succeed("getent passwd 1000").strip()
           assert account.startswith("media-1000:x:1000:1000:") and account.endswith("/nologin"), account
 

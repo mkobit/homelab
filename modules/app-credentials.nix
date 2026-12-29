@@ -212,7 +212,7 @@ in
                       method.prepare.directory
                       "--file"
                       method.prepare.file
-                      # The app user has no account on the host, so systemd cannot select it.
+                      # Read the secrets as root, and then change to the app user.
                       "--owner"
                       "${toString method.prepare.uid}:${toString method.prepare.gid}"
                     ];
