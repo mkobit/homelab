@@ -217,7 +217,6 @@ pkgs.testers.runNixOSTest {
           "d /var/lib/media/downloads 0750 1000 1000 -"
           "d /var/lib/media/movies 0750 1000 1000 -"
           "d /var/lib/media/tv 0750 1000 1000 -"
-          "d /var/lib/torrent-stack/radarr 0750 1000 1000 -"
           # The first setup of Jellyfin fails.
           "f /var/lib/jellyfin/config/broken 0644 root root -"
         ];

@@ -2,7 +2,7 @@
 
 ## Overview
 
-This directory holds the shared grammar and catalog access for OCI image references. The design is in [ADR 0013](../docs/design/0013-supply-chain-security.md).
+This directory holds the shared grammar and catalog access for OCI image references, and the limits for the LinuxServer containers. The design of the image references is in [ADR 0013](../docs/design/0013-supply-chain-security.md).
 
 ## Interface
 
@@ -11,6 +11,7 @@ This directory holds the shared grammar and catalog access for OCI image referen
   - `isPinned ref`: true if `ref` matches and the tag is not `latest`. [lib/oci-image.nix:isPinned]
   - `imageType`: string option type that applies `isPinned`. [lib/oci-image.nix:imageType]
   - `catalog`: the parsed contents of `config/images.json`. [lib/oci-image.nix:catalog]
+- `import ./linuxserver.nix { uid, gid, memory }` returns Podman options: no root user, no capabilities, no new privileges, a read-only system, and a memory limit. [lib/linuxserver.nix:--cap-drop=ALL]
 
 ## Invariants
 
@@ -24,4 +25,5 @@ This directory holds the shared grammar and catalog access for OCI image referen
 
 ## Verification
 
+- Run: `nix develop -c bash scripts/app-credentials/test-images.sh radarr` to test the container limits with a real image.
 - Run: `nix build .#checks.x86_64-linux.oci-image-policy`

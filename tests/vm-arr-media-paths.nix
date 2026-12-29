@@ -105,11 +105,7 @@ let
         "f /var/lib/media/config/private 0644 root root - config"
         "d /var/lib/media/.private 0755 root root -"
         "f /var/lib/media/.private/sample 0644 root root - unrelated"
-        "d /var/lib/torrent-stack/prowlarr 0755 root root -"
         "f /var/lib/torrent-stack/prowlarr/ping 0644 root root - pong"
-        "d /var/lib/torrent-stack/radarr 0750 1000 1000 -"
-        "d /var/lib/torrent-stack/sonarr 0750 1000 1000 -"
-        "d /var/lib/torrent-stack/lidarr 0750 1000 1000 -"
       ];
     };
 
@@ -162,6 +158,13 @@ pkgs.testers.runNixOSTest {
         "lidarr"
       ];
     assert containers.bazarr.networks == [ "app-bazarr" ];
+    # qBittorrent does not run in this test, but it gets the same limits.
+    assert pkgs.lib.all (option: builtins.elem option qbittorrent.extraOptions) [
+      "--user=1000:1000"
+      "--cap-drop=ALL"
+      "--security-opt=no-new-privileges"
+      "--read-only"
+    ];
     assert builtins.elem "--network=ns:/run/netns/vpn" qbittorrent.extraOptions;
     assert
       qbittorrent.volumes == [
@@ -214,6 +217,24 @@ pkgs.testers.runNixOSTest {
           assert_blocked("bazarr", gateways["radarr"], 9696)
           nas.succeed("systemctl stop podman-radarr")
 
+      # Read the limits of the first process from the kernel, not from the options.
+      def assert_limited(name):
+          pid = nas.succeed(f"podman inspect --format '{{{{.State.Pid}}}}' {name}").strip()
+          status = dict(line.split(":", 1) for line in nas.succeed(f"cat /proc/{pid}/status").splitlines())
+          assert status["Uid"].split() == ["1000"] * 4, f"{name} runs as {status['Uid']}"
+          assert status["Gid"].split() == ["1000"] * 4, f"{name} runs as {status['Gid']}"
+          for capabilities in ("CapPrm", "CapEff", "CapBnd", "CapInh", "CapAmb"):
+              assert int(status[capabilities], 16) == 0, f"{name} has {capabilities} {status[capabilities]}"
+          assert status["NoNewPrivs"].strip() == "1", f"{name} can get new privileges"
+          cgroup = nas.succeed(f"cut -d: -f3 /proc/{pid}/cgroup").strip()
+          limits = nas.succeed(f"cd /sys/fs/cgroup{cgroup} && cat memory.max ../memory.max").split()
+          assert "1073741824" in limits, f"{name} has the memory limits {limits}"
+          nas.fail(f"podman exec {name} touch /etc/file")
+
+      for name in ("prowlarr", "bazarr"):
+          with subtest(f"{name} has no privileges"):
+              assert_limited(name)
+
       ports = {"radarr": 7878, "sonarr": 8989, "lidarr": 8686}
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
       for service, library in libraries.items():
@@ -240,8 +261,11 @@ pkgs.testers.runNixOSTest {
                   nas.fail(f"podman exec {service} cat /data/{sibling}/private")
                   nas.fail(f"podman exec {service} touch /data/{sibling}/unexpected")
               nas.fail(f"podman exec {service} cat /data/.private/sample")
-              nas.succeed(f"podman exec {service} mkdir /data/unexpected")
-              nas.succeed("test ! -e /var/lib/media/unexpected")
+              nas.fail(f"podman exec {service} mkdir /data/unexpected")
+              assert_limited(service)
+              # These places stay writable, because the apps need them.
+              nas.succeed(f"podman exec {service} touch /config/file /run/file /tmp/file")
+              nas.succeed(f"stat -c %u:%g /var/lib/torrent-stack/{service}/file | grep -qx 1000:1000")
               nas.succeed(f"systemctl stop podman-{service}")
 
       with subtest("Managers start after a prune removes the unused networks"):

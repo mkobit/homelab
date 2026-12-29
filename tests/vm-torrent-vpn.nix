@@ -96,7 +96,6 @@ pkgs.testers.runNixOSTest {
           tmpfiles.rules = [
             "d /var/lib/media/downloads 0755 root root -"
             "d /var/lib/media/movies 0755 root root -"
-            "d /var/lib/torrent-stack/radarr 0755 root root -"
           ];
 
           # The test controls when the leak check starts.

@@ -55,6 +55,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
 - With `homelab.appCredentials`, a Tailscale sidecar and the Jellyfin LAN socket open only after the setup unit of their app is successful. qBittorrent and Bazarr start only after their sign-in settings are written. [modules/app-credentials.nix:sidecarUnits] [modules/app-credentials.nix:prepareUnit]
 - With `homelab.appCredentials`, each enabled app must have a setup method. [modules/app-credentials.nix:methods]
+- Radarr, Sonarr, Lidarr, Prowlarr, Bazarr, and qBittorrent run as `puid`, with no root user, no capabilities, a read-only system, and a memory limit. They cannot change the owner of a file, so `puid` must own the config folders and be able to use the media folders. [lib/linuxserver.nix:--read-only] [modules/torrent-stack.nix:limits] [modules/bazarr.nix:linuxserver.nix]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects
@@ -63,6 +64,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - VPN namespace: creates the namespace, writes its `resolv.conf`, disables IPv6, loads an output killswitch, blocks VPN peers from the web UI ports, creates the WireGuard link, and checks for a handshake. [modules/vpn-netns.nix:netnsUpScript] [modules/vpn-netns.nix:vpn-ns-killswitch] [modules/vpn-netns.nix:wgVerifyScript]
 - VPN namespace: for each entry in `controlProxy.ports`, a systemd socket on loopback connects to the web UI in the namespace. The sockets close when the VPN stops, and a connection cannot start the VPN. [modules/vpn-netns.nix:controlProxy] [modules/vpn-netns.nix:requisite]
 - App networks: writes one Podman network file for each app, and one socket and proxy for each path. [modules/app-networks.nix:networkFile] [modules/app-networks.nix:pathUnit]
+- Torrent stack: creates the config folder of each app. It does not create the media folders. [modules/torrent-stack.nix:tmpfiles.rules]
 - Torrent stack: starts containers that write to the download and media directories. Radarr, Sonarr, and Lidarr can mount downloads read-only with `readOnlyDownloads`. [modules/torrent-stack.nix:mkArrContainer] [modules/torrent-stack.nix:readOnlyDownloads]
 - ZFS storage: `sanoid` creates and prunes snapshots. [modules/storage-zfs.nix:autoprune]
 - Torrent stack: when a service uses the VPN and `leakCheck.enable` is on, runs a periodic external IP check. The check calls `ipCheckUrl` from the host and from the namespace. [modules/torrent-stack.nix:vpn-ip-leak-check]

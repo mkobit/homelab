@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set up one app from its pinned image, and prove that it is never open without a sign-in.
-# The values are synthetic. The container publishes one port on 127.0.0.1 only.
+# The limits are the same as in lib/linuxserver.nix. The values are synthetic. The container publishes one port on 127.0.0.1 only.
 
 set -Eeuo pipefail
 
@@ -38,7 +38,16 @@ for set in one two; do
   [[ -s "$work/$set/password" ]] || fail "no generated password"
 done
 
-options=(-e "PUID=$(id -u)" -e "PGID=$(id -g)")
+user="$(id -u):$(id -g)"
+options=(
+  --user "$user"
+  --cap-drop=ALL
+  --security-opt=no-new-privileges
+  --read-only
+  --tmpfs "/run:exec,mode=0755,uid=${user%:*},gid=${user#*:}"
+  --tmpfs /tmp
+  --memory=1g
+)
 file=""
 publish=""
 case "$app" in
@@ -52,8 +61,8 @@ case "$app" in
     port=18080 publish=18080 api=/api/v2/app/version file=qBittorrent/qBittorrent.conf
     options+=(-e "WEBUI_PORT=$port")
     ;;
-  jellyfin) port=8096 api=/Users options=(--user "$(id -u):$(id -g)" -e JELLYFIN_CACHE_DIR=/config/cache) ;;
-  navidrome) port=4533 api=/api/user options=(--user "$(id -u):$(id -g)" -e ND_DATAFOLDER=/config) ;;
+  jellyfin) port=8096 api=/Users options=(--user "$user" -e JELLYFIN_CACHE_DIR=/config/cache) ;;
+  navidrome) port=4533 api=/api/user options=(--user "$user" -e ND_DATAFOLDER=/config) ;;
   *) fail "unknown app" ;;
 esac
 case "$app" in
@@ -68,7 +77,6 @@ esac
 
 start() {
   local mounts=(-v "$config:/config")
-  # Docker needs a file that the container user can read. NixOS mounts a file of root.
   if [[ "${options[*]}" == *FILE__* ]]; then
     mounts+=(-v "$work/$1/api-key:/run/api-key:ro")
   fi

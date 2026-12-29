@@ -43,13 +43,13 @@ in
     puid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric UID passed to the Bazarr container via PUID.";
+      description = "Numeric UID of the Bazarr process. It must be able to write to the media folders.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric GID passed to the Bazarr container via PGID.";
+      description = "Numeric GID of the Bazarr process.";
     };
 
     timezone = lib.mkOption {
@@ -188,10 +188,10 @@ in
             "${cfg.dataRoot}/${cfg.moviesSubdir}:/data/movies"
             "${cfg.dataRoot}/${cfg.tvSubdir}:/data/tv"
           ];
-          environment = {
-            PUID = toString cfg.puid;
-            PGID = toString cfg.pgid;
-            TZ = cfg.timezone;
+          environment.TZ = cfg.timezone;
+          extraOptions = import ../lib/linuxserver.nix {
+            uid = cfg.puid;
+            gid = cfg.pgid;
           };
         };
       };

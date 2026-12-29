@@ -15,6 +15,11 @@ let
     setup = true;
     apiKey = true;
     environment = true;
+    # The app process has no root user, so it must own the key file.
+    keyOwner = {
+      uid = config.homelab.torrentStack.puid;
+      gid = config.homelab.torrentStack.pgid;
+    };
   };
 
   # `prepare` writes a config file before the start. `setup` uses the API after the start.
@@ -135,10 +140,10 @@ in
     };
 
     sopsSecrets = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.unspecified);
       internal = true;
       readOnly = true;
-      description = "Secret names, each with the units that restart after a change. secrets.nix declares them.";
+      description = "Secret names, each with its sops-nix options. secrets.nix declares them.";
     };
   };
 
@@ -148,12 +153,17 @@ in
         name: method:
         let
           # Jellyfin and Navidrome keep the first password, so a restart has no effect.
-          units = lib.optional (method.apiKey or false) "podman-${name}.service";
+          restartUnits = lib.optional (method.apiKey or false) "podman-${name}.service";
         in
         {
-          ${passwordSecret name} = units;
+          ${passwordSecret name} = { inherit restartUnits; };
         }
-        // lib.optionalAttrs (method.apiKey or false) { ${apiKeySecret name} = units; }
+        // lib.optionalAttrs (method.apiKey or false) {
+          ${apiKeySecret name} = {
+            inherit restartUnits;
+          }
+          // method.keyOwner or { };
+        }
       ) active;
     }
 
@@ -187,10 +197,6 @@ in
           }) withEnvironment;
 
           systemd = {
-            tmpfiles.rules = lib.optional (active ? qbittorrent) (
-              with active.qbittorrent.prepare; "d ${directory} 0750 ${toString uid} ${toString gid} -"
-            );
-
             services = lib.mkMerge (
               lib.mapAttrsToList (name: method: {
                 # This unit does not stay active, so it runs again before each start of the app.
