@@ -6,7 +6,12 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.bazarr;
+  owner = {
+    uid = cfg.puid;
+    gid = cfg.pgid;
+  };
 
   defaultDataRoot =
     if (config.homelab.storage.dataPoolMountpoint or null) != null then
@@ -176,6 +181,8 @@ in
       "f ${cfg.configDir}/.nobackup 0644 root root -"
     ];
 
+    users = linuxserver.account owner;
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -189,10 +196,7 @@ in
             "${cfg.dataRoot}/${cfg.tvSubdir}:/data/tv"
           ];
           environment.TZ = cfg.timezone;
-          extraOptions = import ../lib/linuxserver.nix {
-            uid = cfg.puid;
-            gid = cfg.pgid;
-          };
+          extraOptions = linuxserver.limits owner;
         };
       };
     };

@@ -9,10 +9,11 @@ let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
   linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.torrentStack;
-  limits = linuxserver {
+  owner = {
     uid = cfg.puid;
     gid = cfg.pgid;
   };
+  limits = linuxserver.limits owner;
   vpnCfg = config.homelab.vpnNetns;
   vpnNs = vpnCfg.namespace;
   netnsPath = "/run/netns/${vpnNs}";
@@ -290,6 +291,8 @@ in
       vpnNetns.controlProxy.ports = controlPorts;
     };
 
+    users = linuxserver.account owner;
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -307,12 +310,13 @@ in
                 "${resolvConfPath}:/etc/resolv.conf:ro"
               ];
               extraOptions =
-                linuxserver {
-                  uid = cfg.puid;
-                  gid = cfg.pgid;
-                  # File data in the page cache counts too.
-                  memory = "2g";
-                }
+                linuxserver.limits (
+                  owner
+                  // {
+                    # File data in the page cache counts too.
+                    memory = "2g";
+                  }
+                )
                 ++ [
                   "--network=ns:${netnsPath}"
                   "--sysctl=net.ipv6.conf.all.disable_ipv6=1"

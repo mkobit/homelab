@@ -11,7 +11,8 @@ This directory holds the shared grammar and catalog access for OCI image referen
   - `isPinned ref`: true if `ref` matches and the tag is not `latest`. [lib/oci-image.nix:isPinned]
   - `imageType`: string option type that applies `isPinned`. [lib/oci-image.nix:imageType]
   - `catalog`: the parsed contents of `config/images.json`. [lib/oci-image.nix:catalog]
-- `import ./linuxserver.nix { uid, gid, memory }` returns Podman options: no root user, no capabilities, no new privileges, a read-only system, and a memory limit. [lib/linuxserver.nix:--cap-drop=ALL]
+- `(import ./linuxserver.nix).limits { uid, gid, memory }` returns Podman options: no root user, no capabilities, no new privileges, a read-only system, and a memory limit. [lib/linuxserver.nix:limits]
+- `(import ./linuxserver.nix).account { uid, gid }` returns a locked account that reserves the numbers. [lib/linuxserver.nix:account]
 
 ## Invariants
 

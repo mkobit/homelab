@@ -229,7 +229,14 @@ pkgs.testers.runNixOSTest {
           cgroup = nas.succeed(f"cut -d: -f3 /proc/{pid}/cgroup").strip()
           limits = nas.succeed(f"cd /sys/fs/cgroup{cgroup} && cat memory.max ../memory.max").split()
           assert "1073741824" in limits, f"{name} has the memory limits {limits}"
-          nas.fail(f"podman exec {name} touch /etc/file")
+          mounts = [line.split() for line in nas.succeed(f"cat /proc/{pid}/mounts").splitlines()]
+          # The last mount on / is the active one.
+          root = [options for _, target, _, options, *_ in mounts if target == "/"][-1]
+          assert "ro" in root.split(","), f"{name} can write to its system files: {root}"
+
+      with subtest("A person cannot get the user number of the apps"):
+          account = nas.succeed("getent passwd 1000").strip()
+          assert account.startswith("media-1000:x:1000:1000:") and account.endswith("/nologin"), account
 
       for name in ("prowlarr", "bazarr"):
           with subtest(f"{name} has no privileges"):

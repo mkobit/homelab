@@ -270,7 +270,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed("test -e /run/qbittorrent-startup-allowed")
 
     with subtest("torrentStack systemd unit wiring"):
-        for unit in ["podman-qbittorrent.service", "podman-prowlarr.service"]:
+        for unit, memory in [("podman-qbittorrent.service", "2g"), ("podman-prowlarr.service", "1g")]:
             binds_to = nas.succeed(f"systemctl show -p BindsTo --value {unit}").strip()
             assert "wg-netns.service" in binds_to, (
                 f"Expected wg-netns.service in {unit} BindsTo, got: {binds_to!r}"
@@ -284,6 +284,14 @@ pkgs.testers.runNixOSTest {
             assert "--sysctl=net.ipv6.conf.all.disable_ipv6=1" in unit_script, (
                 f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit} ({exec_path})"
             )
+            for limit in [
+                "--user=1000:1000",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--read-only",
+                f"--memory={memory}",
+            ]:
+                assert limit in unit_script, f"Expected {limit} in {unit} ({exec_path})"
 
     # Print a marker and keep the connection open. Listen on all addresses, as the real apps do.
     def serve(machine, name, port, properties=""):

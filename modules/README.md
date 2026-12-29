@@ -55,7 +55,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
 - With `homelab.appCredentials`, a Tailscale sidecar and the Jellyfin LAN socket open only after the setup unit of their app is successful. qBittorrent and Bazarr start only after their sign-in settings are written. [modules/app-credentials.nix:sidecarUnits] [modules/app-credentials.nix:prepareUnit]
 - With `homelab.appCredentials`, each enabled app must have a setup method. [modules/app-credentials.nix:methods]
-- Radarr, Sonarr, Lidarr, Prowlarr, Bazarr, and qBittorrent run as `puid`, with no root user, no capabilities, a read-only system, and a memory limit. They cannot change the owner of a file, so `puid` must own the config folders and be able to use the media folders. [lib/linuxserver.nix:--read-only] [modules/torrent-stack.nix:limits] [modules/bazarr.nix:linuxserver.nix]
+- Radarr, Sonarr, Lidarr, Prowlarr, Bazarr, and qBittorrent run as `puid`, with no root user, no capabilities, a read-only system, and a memory limit. They cannot change the owner of a file, so `puid` must own the config folders and be able to use the media folders. After a restore or a change of `puid`, run `chown -R` on the config folders. NixOS reserves the number with a locked account. [lib/linuxserver.nix:--read-only] [modules/torrent-stack.nix:limits] [modules/bazarr.nix:linuxserver.nix]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects
