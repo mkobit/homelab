@@ -95,14 +95,13 @@ let
         environment =
           commonEnv
           # Overrides the saved setting: private and loopback clients must also sign in.
-          // lib.optionalAttrs (managers ? ${name}) { "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled"; };
+          // {
+            "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled";
+          };
         volumes = [
           "${cfg.configRoot}/${name}:/config"
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
-          (
-            "${cfg.dataRoot}/downloads:/data/downloads"
-            + lib.optionalString (svcCfg.readOnlyDownloads or false) ":ro"
-          )
+          ("${cfg.dataRoot}/downloads:/data/downloads" + lib.optionalString svcCfg.readOnlyDownloads ":ro")
         ];
       };
     };

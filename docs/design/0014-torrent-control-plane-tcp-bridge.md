@@ -24,7 +24,7 @@ SSH tunnel, sidecar, host process ---------------------------> 127.0.0.1:8080 --
 
 - Each socket listens on `127.0.0.1` only. The managers use the path sockets of [ADR 0016](0016-app-network-isolation.md), which connect to this port.
 - The proxy gets the open socket from systemd and connects from inside the namespace. Thus no route or `veth` pair joins the namespace to the host.
-- The sockets open after `wg-netns.service` is ready. A VPN stop closes the sockets and the active streams.
+- The sockets open after `wg-netns.service` is ready. A VPN stop closes the sockets and the active streams. The path sockets of the managers stay open, but each connection closes immediately.
 - The proxy uses `Requisite=`, so a connection cannot start a stopped VPN.
 - The leak check has an order dependency only, and `ExecCondition=` skips it while the VPN is stopped. Thus its timer cannot start a stopped VPN or cancel a VPN stop.
 - `wg-netns.service` still needs a WireGuard handshake. Without one, qBittorrent and its control sockets do not start.

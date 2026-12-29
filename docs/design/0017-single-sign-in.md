@@ -108,7 +108,7 @@ API keys work in all these cases, so automation continues. Bazarr and Radarr rec
 
 - **Phone or browser**: TCP 443 to the app's sidecar, and the device's own internet to `accounts.google.com`.
 - **`immich-server`** (new): DNS, and TCP 443 to the internet.
-- **Bazarr** (new): the same. The current modules give Bazarr no internet path, and it also needs one for subtitles. `homelab-jmk` must open it.
+- **Bazarr** (new): the same. It has this path ([ADR 0016](0016-app-network-isolation.md)), and also uses it for subtitles.
 - **Radarr**: the same, and it has this path ([ADR 0014](0014-torrent-control-plane-tcp-bridge.md)).
 
 The Google hosts are `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, and `www.googleapis.com` ([Google's list](https://accounts.google.com/.well-known/openid-configuration)). Immich also downloads the profile picture from the address that Google sends in the `picture` claim. Addresses change, so a firewall rule cannot name the hosts (reasoned). No path from Google to the NAS and no new path between apps is necessary.

@@ -10,7 +10,9 @@ The owner decided that each app gets its own network, and that only the necessar
 
 Containers on the same bridge can open every port of each other. The host firewall cannot stop this, because nftables `inet` rules [do not see traffic that a bridge forwards](https://docs.kernel.org/networking/bridge.html).
 
-| App | Network now | Other apps that it can open now |
+The state before this ADR:
+
+| App | Network | Other apps that it could open |
 | :--- | :--- | :--- |
 | Radarr, Sonarr, Lidarr | `podman-arr` and `podman-arr-ctrl` ([torrent-stack.nix:101, 139](../../modules/torrent-stack.nix)) | Each other and Prowlarr, on all ports. qBittorrent, through the control socket. |
 | Prowlarr | `podman-arr` ([torrent-stack.nix:372](../../modules/torrent-stack.nix)) | Radarr, Sonarr, and Lidarr, on all ports |
@@ -24,7 +26,7 @@ Other routes between apps are closed:
 - **Tailscale sidecars:** they are host processes that connect to `127.0.0.1` ([tailscale-sidecar.nix:204](../../modules/tailscale-sidecar.nix)). Containers cannot open host loopback or tailnet addresses. Host processes can open every published loopback port, and this ADR does not change that.
 - **DNS:** `podman-arr` resolves the names of its own members only. `podman0` has no container DNS.
 
-`podman0` also has no internet access, because no host sets `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr cannot do its work today: it cannot open Radarr, Sonarr, or a subtitle site.
+`podman0` also had no internet access, because no host set `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr could not do its work: it could not open Radarr, Sonarr, or a subtitle site.
 
 ## Necessary paths
 
