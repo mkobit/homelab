@@ -40,6 +40,24 @@ assert
     homelab.storage.bootDevice = bootDevice;
   });
 assert !(productionOutputEvaluates { homelab.storage.bootDevice = bootDevice; });
+# An app without credentials from sops can be open to the first visitor (ADR 0017).
+assert
+  !(productionOutputEvaluates {
+    networking.hostId = "1234abcd";
+    homelab.storage.bootDevice = bootDevice;
+    homelab.navidrome.enable = true;
+  });
+assert productionOutputEvaluates {
+  networking.hostId = "1234abcd";
+  homelab = {
+    storage.bootDevice = bootDevice;
+    navidrome.enable = true;
+    appCredentials = {
+      enable = true;
+      sopsFile = ./nas-production.nix;
+    };
+  };
+};
 assert (hasProductionOutput validProduction);
 assert
   validProduction.config.system.build.homelabProduction.drvPath

@@ -3,6 +3,9 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/app-credentials-tests.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'cachix/install-nix-action@v31'
     '.github/workflows/backup-tests.yml':
         - 'actions/checkout@v7.0.1'
         - 'cachix/install-nix-action@v31'

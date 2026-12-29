@@ -34,7 +34,7 @@
       "allowedVersions": "<2.36"
     },
     {
-      "description": "CI does not pull or run these images, so all updates are manual.",
+      "description": "CI runs the app images only with synthetic credentials, so all updates are manual.",
       "matchDatasources": ["docker"],
       "groupName": "container images",
       "semanticCommitType": "build",

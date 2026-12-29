@@ -67,7 +67,7 @@ Google [ended Chromecast production in 2024](https://blog.google/products/google
 
 ### Jellyfin accounts
 
-Nix does not configure Jellyfin accounts. An administrator does these steps in the Jellyfin dashboard and on the TV.
+Nix creates only the administrator ([App credentials](../app-credentials.md)). The administrator does these steps in the Jellyfin dashboard and on the TV.
 
 | Account | Use | Settings |
 | :--- | :--- | :--- |
@@ -76,7 +76,7 @@ Nix does not configure Jellyfin accounts. An administrator does these steps in t
 | Home TV (kid-safe) | Shared. Opens by default on the TV. | Long, random, unique password, typed one time. Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
 | Travel TV | The [travel TV runbook](../travel-tv-runbook.md) | Separate account with remote connections on and a bitrate limit. |
 
-1. Set `homelab.jellyfin.tailscaleSidecar.enable = false` (the default is `true`) and keep `lanAccess.enable = false` until the setup is complete. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. Through an SSH tunnel to `127.0.0.1:8096`, complete the wizard, the accounts, and step 6. SSH port forwarding through Tailscale is not tested in this tailnet, so test it during bring-up. Then enable the sidecar. Set both options to `false` again before you restore or reset the Jellyfin configuration.
+1. Use `homelab.appCredentials`. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. The setup unit completes the wizard, and the sidecar and the LAN socket stay closed until then, also after a reset. Keep `lanAccess.enable = false` until the accounts and step 6 are complete.
 2. Give the home TV account access only to the kids libraries. The adults select what goes there: a title is visible to this account only after an adult puts it in a kids library. All other titles go to the main libraries, which only the adults see. Use separate folders for the kids libraries, and add them to `homelab.jellyfin.librarySubdirs`. A child can later get a personal account with the same libraries and limits.
 3. As a second check on the home TV account, set a maximum parental rating. The adults select the rating. Do not block items with no rating if this hides titles that an adult put in a kids library. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
 4. The failed sign-in limit works in the pinned version (12.4). In a test with a limit of 3, the server disabled the account and then refused the correct password, until an administrator enabled the account again. Any device that can open Jellyfin can cause this. Thus keep the limit off (`-1`, the default) for the administrator and the home TV account. A value of `0` or an empty field means 3.

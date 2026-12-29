@@ -8,6 +8,7 @@ Each file is one NixOS module. [The NAS host](../hosts/nas/README.md) imports mo
 
 | Module | Options or effect | Citation |
 | --- | --- | --- |
+| App credentials | `homelab.appCredentials.*`, off by default. See [App credentials](../docs/app-credentials.md) | [modules/app-credentials.nix:options.homelab.appCredentials] |
 | App networks | `homelab.appNetworks.*`, one bridge for each app and the paths between apps | [modules/app-networks.nix:options.homelab.appNetworks] |
 | Backups | `homelab.backups.*`, on by default | [modules/backups.nix:options.homelab.backups] |
 | Bazarr | `homelab.bazarr.*`, loopback port 6767 | [modules/bazarr.nix:options.homelab.bazarr] |
@@ -52,10 +53,13 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - An app can open another app only if `homelab.appNetworks.paths` lists the pair and both apps are enabled. [modules/app-networks.nix:activePaths]
 - The app, control, and LAN sockets listen only while `nftables.service` is active. [modules/app-networks.nix:bindsTo] [modules/vpn-netns.nix:nftables.service] [modules/jellyfin.nix:nftables.service]
 - A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
+- With `homelab.appCredentials`, a Tailscale sidecar and the Jellyfin LAN socket open only after the setup unit of their app is successful. qBittorrent and Bazarr start only after their sign-in settings are written. [modules/app-credentials.nix:sidecarUnits] [modules/app-credentials.nix:prepareUnit]
+- With `homelab.appCredentials`, each enabled app must have a setup method. [modules/app-credentials.nix:methods]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects
 
+- App credentials: before or after each start of an app, a oneshot unit gives it the administrator and the API key from `/run/secrets/apps`. [modules/app-credentials.nix:LoadCredential]
 - VPN namespace: creates the namespace, writes its `resolv.conf`, disables IPv6, loads an output killswitch, blocks VPN peers from the web UI ports, creates the WireGuard link, and checks for a handshake. [modules/vpn-netns.nix:netnsUpScript] [modules/vpn-netns.nix:vpn-ns-killswitch] [modules/vpn-netns.nix:wgVerifyScript]
 - VPN namespace: for each entry in `controlProxy.ports`, a systemd socket on loopback connects to the web UI in the namespace. The sockets close when the VPN stops, and a connection cannot start the VPN. [modules/vpn-netns.nix:controlProxy] [modules/vpn-netns.nix:requisite]
 - App networks: writes one Podman network file for each app, and one socket and proxy for each path. [modules/app-networks.nix:networkFile] [modules/app-networks.nix:pathUnit]

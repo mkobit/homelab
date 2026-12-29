@@ -228,14 +228,16 @@ in
         // lib.optionalAttrs sidecar.requireKeyExpiryDisabled {
           ${keyExpiryServiceName} = {
             description = "Verify tagged Tailscale sidecar ${name} has key expiry disabled (SEC-04)";
+            # Order only. Requires= starts a stopped sidecar and its app.
             after = [ "${serviceName}.service" ];
-            requires = [ "${serviceName}.service" ];
             environment = {
               TAILSCALE_BIN = "${cliWrapper}";
               JQ_BIN = "${pkgs.jq}/bin/jq";
             };
             serviceConfig = {
               Type = "oneshot";
+              # Skip the check while the sidecar is stopped.
+              ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet ${serviceName}.service";
               ExecStart = "${pkgs.bash}/bin/bash ${../scripts/tailscale/check-key-expiry.sh}";
             };
           };
