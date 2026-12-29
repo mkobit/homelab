@@ -26,7 +26,7 @@ Other routes between apps are closed:
 - **Tailscale sidecars:** they are host processes that connect to `127.0.0.1` ([tailscale-sidecar.nix:204](../../modules/tailscale-sidecar.nix)). Containers cannot open host loopback or tailnet addresses. Host processes can open every published loopback port, and this ADR does not change that.
 - **DNS:** `podman-arr` resolves the names of its own members only. `podman0` has no container DNS.
 
-`podman0` also has no internet access, because no host sets `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr cannot do its work today: it cannot open Radarr, Sonarr, or a subtitle site.
+`podman0` also had no internet access, because no host set `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr could not do its work: it could not open Radarr, Sonarr, or a subtitle site.
 
 ## Necessary paths
 

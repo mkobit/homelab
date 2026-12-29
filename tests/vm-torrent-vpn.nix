@@ -271,7 +271,6 @@ pkgs.testers.runNixOSTest {
         nas.succeed("test -e /run/qbittorrent-startup-allowed")
 
     with subtest("torrentStack systemd unit wiring"):
-        nas.fail("systemctl cat podman-bazarr.service")
         for unit in ["podman-qbittorrent.service", "podman-prowlarr.service"]:
             binds_to = nas.succeed(f"systemctl show -p BindsTo --value {unit}").strip()
             assert "wg-netns.service" in binds_to, (

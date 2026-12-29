@@ -38,6 +38,14 @@ let
           addresses = [ "10.200.0.2/24" ];
         };
 
+        # An extra definition must add to the list, not replace it.
+        appNetworks.paths = [
+          {
+            source = "radarr";
+            destination = "absent";
+          }
+        ];
+
         bazarr = {
           enable = true;
           tailscaleSidecar.enable = false;
@@ -170,8 +178,9 @@ pkgs.testers.runNixOSTest {
       nas.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9696/ping", timeout=60)
       nas.succeed("systemctl start podman-bazarr")
 
-      # Fail the connection, and prove that its packets arrived at the firewall.
+      # Prove that the port is open on the host and that the packets arrive, so only the firewall can block.
       def assert_blocked(source, address, port):
+          nas.wait_until_succeeds(f"nc -z -w 2 {address} {port}", timeout=30)
           nas.succeed(
               "nft 'add table inet probe; flush table inet probe; "
               "add chain inet probe pre { type filter hook prerouting priority -350; }; "
@@ -180,17 +189,28 @@ pkgs.testers.runNixOSTest {
           nas.fail(f"podman exec {source} wget -q -T 1 -O - http://{address}:{port}/")
           nas.fail("nft list table inet probe | grep -F 'packets 0 '")
 
-      with subtest("Prowlarr cannot open qBittorrent, and a manager cannot open another manager"):
-          # Host processes listen on all addresses, so only the firewall blocks these connections.
-          for port in [8080, 8989]:
-              nas.succeed(f"systemd-run --unit=open-{port} ${pkgs.busybox}/bin/httpd -f -p {port} -h /etc")
-              nas.wait_for_open_port(port)
+      with subtest("Paths that are not in the list are closed"):
           nas.succeed("systemctl start podman-radarr")
-          for gateway in ["10.89.106.1", "10.89.103.1"]:
-              assert_blocked("prowlarr", gateway, 8080)
-          for gateway in ["10.89.103.1", "10.89.104.1"]:
-              assert_blocked("radarr", gateway, 8989)
-          nas.succeed("systemctl stop podman-radarr open-8080 open-8989")
+          gateways = {"radarr": "10.89.103.1", "prowlarr": "10.89.106.1", "bazarr": "10.89.107.1"}
+          closed = {
+              "radarr": [8989, 8686, 6767],
+              "prowlarr": [8080, 6767],
+              "bazarr": [8686, 9696, 8080],
+          }
+          for source, closed_ports in closed.items():
+              for port in closed_ports:
+                  listener = f"open-{source}-{port}"
+                  nas.succeed(
+                      f"systemd-run --unit={listener} "
+                      f"${pkgs.busybox}/bin/httpd -f -p {gateways[source]}:{port} -h /etc"
+                  )
+                  assert_blocked(source, gateways[source], port)
+                  nas.succeed(f"systemctl stop {listener}")
+          # These sockets are open for another source.
+          assert_blocked("prowlarr", gateways["radarr"], 8080)
+          assert_blocked("radarr", gateways["prowlarr"], 8989)
+          assert_blocked("bazarr", gateways["radarr"], 9696)
+          nas.succeed("systemctl stop podman-radarr")
 
       ports = {"radarr": 7878, "sonarr": 8989, "lidarr": 8686}
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
@@ -202,9 +222,7 @@ pkgs.testers.runNixOSTest {
               nas.succeed(f"curl -sf --max-time 5 http://127.0.0.1:{ports[service]}/private")
               nas.succeed(f"podman exec prowlarr wget -q -T 5 -O - http://{service}:{ports[service]}/private")
               from_bazarr = f"podman exec bazarr wget -q -T 5 -O - http://{service}:{ports[service]}/private"
-              if service == "lidarr":
-                  nas.fail(from_bazarr)
-              else:
+              if service != "lidarr":
                   nas.succeed(from_bazarr)
               container = f"podman exec --user 1000:1000 {service}"
               nas.succeed(

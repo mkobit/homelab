@@ -113,6 +113,58 @@ assert lib.any (lib.hasInfix "different number") (failures {
     two = app 110;
   };
 });
+# Both paths would have the unit name app-path-a-b-c.
+assert lib.any (lib.hasInfix "different unit name") (failures {
+  homelab.appNetworks = {
+    apps = {
+      a = app 110;
+      b-c = app 111;
+      a-b = app 112;
+      c = app 113;
+    };
+    paths = [
+      {
+        source = "a";
+        destination = "b-c";
+      }
+      {
+        source = "a-b";
+        destination = "c";
+      }
+    ];
+  };
+});
+# An app without a number must stay in one network namespace.
+assert lib.all
+  (
+    { bad, options }:
+    bad == (
+      failures {
+        homelab.appNetworks.apps.unlisted = {
+          number = null;
+          port = 9110;
+        };
+        virtualisation.oci-containers.containers.unlisted = {
+          image = fixtureName;
+        }
+        // options;
+      } != [ ]
+    )
+  )
+  [
+    {
+      bad = false;
+      options.extraOptions = [ "--network=ns:/run/netns/vpn" ];
+    }
+    {
+      bad = true;
+      options = { };
+    }
+    {
+      bad = true;
+      options.networks = [ "own" ];
+    }
+  ];
 
 pkgs.testers.runNixOSTest {
   name = "homelab-app-networks";

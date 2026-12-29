@@ -48,11 +48,10 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - UDP 41641 is open on all interfaces while `lanInterfaces` is empty and `wanInterfaces` is empty. [modules/firewall.nix:lanUdp41641Rule]
 - Forwarded traffic from a VPN bridge is dropped, except UDP to the set VPN endpoints. [modules/firewall.nix:vpnEndpointForwardRules] [modules/firewall.nix:vpnBridgeInterfaces]
 - Two data devices give a `mirror`; three or more give `raidz1`. [modules/storage-zfs.nix:poolMode]
-- Each container needs its own network. [modules/app-networks.nix:hasOwnNetwork]
+- Each container needs a named network or a network namespace. An app in `homelab.appNetworks.apps` must use only its own network. The check does not stop two other containers from sharing a network. [modules/app-networks.nix:hasOwnNetwork]
 - An app can open another app only if `homelab.appNetworks.paths` lists the pair and both apps are enabled. [modules/app-networks.nix:activePaths]
 - The app, control, and LAN sockets listen only while `nftables.service` is active. [modules/app-networks.nix:bindsTo] [modules/vpn-netns.nix:nftables.service] [modules/jellyfin.nix:nftables.service]
 - A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
-- After a separate stop and start of `nftables.service`, start `qbt-control-proxy.socket` by hand. A restart of `nftables.service` does not need this. The firewall cannot start this socket, because that would also start a stopped VPN. [modules/vpn-netns.nix:bindsTo]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects
