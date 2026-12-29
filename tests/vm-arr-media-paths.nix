@@ -170,6 +170,28 @@ pkgs.testers.runNixOSTest {
       nas.wait_until_succeeds("curl -sf --max-time 5 http://127.0.0.1:9696/ping", timeout=60)
       nas.succeed("systemctl start podman-bazarr")
 
+      # Fail the connection, and prove that its packets arrived at the firewall.
+      def assert_blocked(source, address, port):
+          nas.succeed(
+              "nft 'add table inet probe; flush table inet probe; "
+              "add chain inet probe pre { type filter hook prerouting priority -350; }; "
+              f"add rule inet probe pre iifname br-{source} ip daddr {address} tcp dport {port} counter'"
+          )
+          nas.fail(f"podman exec {source} wget -q -T 1 -O - http://{address}:{port}/")
+          nas.fail("nft list table inet probe | grep -F 'packets 0 '")
+
+      with subtest("Prowlarr cannot open qBittorrent, and a manager cannot open another manager"):
+          # Host processes listen on all addresses, so only the firewall blocks these connections.
+          for port in [8080, 8989]:
+              nas.succeed(f"systemd-run --unit=open-{port} ${pkgs.busybox}/bin/httpd -f -p {port} -h /etc")
+              nas.wait_for_open_port(port)
+          nas.succeed("systemctl start podman-radarr")
+          for gateway in ["10.89.106.1", "10.89.103.1"]:
+              assert_blocked("prowlarr", gateway, 8080)
+          for gateway in ["10.89.103.1", "10.89.104.1"]:
+              assert_blocked("radarr", gateway, 8989)
+          nas.succeed("systemctl stop podman-radarr open-8080 open-8989")
+
       ports = {"radarr": 7878, "sonarr": 8989, "lidarr": 8686}
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
       for service, library in libraries.items():

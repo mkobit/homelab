@@ -64,8 +64,9 @@ let
     in
     if networked ? ${name} then
       container.networks == [ (networkName name) ] && flags == [ ]
-    else if container.networks == [ ] then
-      lib.length flags == 1 && lib.all isNamespace flags
+    # An app without a number must stay in its network namespace.
+    else if cfg.apps ? ${name} || container.networks == [ ] then
+      container.networks == [ ] && lib.length flags == 1 && lib.all isNamespace flags
     else
       lib.all isOtherNetwork container.networks && flags == [ ];
 in
@@ -98,40 +99,7 @@ in
     };
 
     paths = lib.mkOption {
-      default =
-        let
-          managers = [
-            "radarr"
-            "sonarr"
-            "lidarr"
-          ];
-        in
-        # Prowlarr writes its settings to the managers, and the managers search through Prowlarr.
-        lib.concatMap (manager: [
-          {
-            source = "prowlarr";
-            destination = manager;
-          }
-          {
-            source = manager;
-            destination = "prowlarr";
-          }
-          {
-            source = manager;
-            destination = "qbittorrent";
-          }
-        ]) managers
-        # Bazarr reads the libraries and opens an event connection.
-        ++ [
-          {
-            source = "bazarr";
-            destination = "radarr";
-          }
-          {
-            source = "bazarr";
-            destination = "sonarr";
-          }
-        ];
+      default = [ ];
       description = "The only connections between apps, from the source to the web UI port of the destination. A path to or from a disabled app has no effect.";
       type = lib.types.listOf (
         lib.types.submodule {
@@ -154,7 +122,46 @@ in
   };
 
   config = {
+    homelab.appNetworks.paths =
+      let
+        managers = [
+          "radarr"
+          "sonarr"
+          "lidarr"
+        ];
+      in
+      # Prowlarr writes its settings to the managers, and the managers search through Prowlarr.
+      lib.concatMap (manager: [
+        {
+          source = "prowlarr";
+          destination = manager;
+        }
+        {
+          source = manager;
+          destination = "prowlarr";
+        }
+        {
+          source = manager;
+          destination = "qbittorrent";
+        }
+      ]) managers
+      # Bazarr reads the libraries and opens an event connection.
+      ++ [
+        {
+          source = "bazarr";
+          destination = "radarr";
+        }
+        {
+          source = "bazarr";
+          destination = "sonarr";
+        }
+      ];
+
     assertions = [
+      {
+        assertion = lib.allUnique (map pathUnit activePaths);
+        message = "homelab.appNetworks.paths must give a different unit name for each path. Remove hyphens from the app names.";
+      }
       {
         assertion = lib.allUnique (lib.mapAttrsToList (_: app: app.number) networked);
         message = "homelab.appNetworks.apps must use a different number for each app (ADR 0016).";

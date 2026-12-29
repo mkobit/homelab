@@ -41,7 +41,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - The VPN namespace needs a config file, addresses, and DNS servers other than `127.0.0.53`. [modules/vpn-netns.nix:assertions]
 - qBittorrent and VPN-mode Prowlarr need `homelab.vpnNetns.enable`. [modules/torrent-stack.nix:vpnNeeded]
 - Prowlarr runs outside the VPN by default and publishes on loopback port 9696. Set `prowlarr.useVpnNamespace` to run it in the VPN namespace. [modules/torrent-stack.nix:useVpnNamespace]
-- Only Radarr, Sonarr, and Lidarr have a path to qBittorrent. Prowlarr must not get one. [modules/app-networks.nix:qbittorrent]
+- Only Radarr, Sonarr, and Lidarr have a path to qBittorrent. Prowlarr must not get one. In VPN mode, Prowlarr shares the namespace with qBittorrent, so these two apps can open each other. [modules/app-networks.nix:qbittorrent]
 - Containers on an `httpsBridges` bridge can reach only the gateway DNS server and TCP 443 on public IPv4 addresses. Traffic of an `isolatedBridges` bridge is never routed. [modules/firewall.nix:httpsBridgeForwardRules] [modules/firewall.nix:isolatedBridgeForwardRules]
 - Prowlarr, Radarr, Sonarr, and Lidarr always require a sign-in, also for local addresses, after you set the sign-in method. [modules/torrent-stack.nix:__AUTH__REQUIRED]
 - `homelab-fw` allows Tailscale ingress only on TCP 22 and 443 and ICMP. [modules/firewall.nix:tailscaleInputRules]
@@ -52,6 +52,7 @@ The flake exports only some of these as `nixosModules`. It does not export the s
 - An app can open another app only if `homelab.appNetworks.paths` lists the pair and both apps are enabled. [modules/app-networks.nix:activePaths]
 - The app, control, and LAN sockets listen only while `nftables.service` is active. [modules/app-networks.nix:bindsTo] [modules/vpn-netns.nix:nftables.service] [modules/jellyfin.nix:nftables.service]
 - A deployment starts a new socket, but it does not apply a changed port or bridge number to a socket that runs. Restart that socket. [modules/app-networks.nix:sockets.target]
+- After a separate stop and start of `nftables.service`, start `qbt-control-proxy.socket` by hand. A restart of `nftables.service` does not need this. The firewall cannot start this socket, because that would also start a stopped VPN. [modules/vpn-netns.nix:bindsTo]
 - Containers must use pinned images. [modules/oci-policy.nix:assertions]
 
 ## Side effects

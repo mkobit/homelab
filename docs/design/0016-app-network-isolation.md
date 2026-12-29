@@ -10,7 +10,9 @@ The owner decided that each app gets its own network, and that only the necessar
 
 Containers on the same bridge can open every port of each other. The host firewall cannot stop this, because nftables `inet` rules [do not see traffic that a bridge forwards](https://docs.kernel.org/networking/bridge.html).
 
-| App | Network now | Other apps that it can open now |
+The state before this ADR:
+
+| App | Network | Other apps that it could open |
 | :--- | :--- | :--- |
 | Radarr, Sonarr, Lidarr | `podman-arr` and `podman-arr-ctrl` ([torrent-stack.nix:101, 139](../../modules/torrent-stack.nix)) | Each other and Prowlarr, on all ports. qBittorrent, through the control socket. |
 | Prowlarr | `podman-arr` ([torrent-stack.nix:372](../../modules/torrent-stack.nix)) | Radarr, Sonarr, and Lidarr, on all ports |

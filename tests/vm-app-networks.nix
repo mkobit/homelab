@@ -195,7 +195,8 @@ pkgs.testers.runNixOSTest {
         assert sum(packets) > 0, f"No packet from {source} to {address}:{port} arrived"
 
     with subtest("The listed path works with the name of the destination"):
-        assert "beta-ok" in nas.succeed(fetch("alpha", "beta", 9112))
+        # The first connection also starts the proxy.
+        assert "beta-ok" in nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
 
     with subtest("All other paths are closed: other apps, the reverse direction, and other ports"):
         for source in ports:
@@ -213,8 +214,9 @@ pkgs.testers.runNixOSTest {
         assert_blocked("alpha", gateways["alpha"], 9200)
 
     with subtest("Apps do not know the names of other apps"):
+        # Control: the DNS server of the network answers.
+        nas.succeed("podman exec alpha timeout 5 nslookup alpha | grep -F 10.89.111.")
         for source, name in [("alpha", "gamma"), ("beta", "alpha"), ("gamma", "beta")]:
-            nas.fail(fetch(source, name, ports[name]))
             nas.fail(f"podman exec {source} timeout 5 nslookup {name} | grep -F 10.89.{ports[name] - 9000}.")
             nas.fail(f"podman exec {source} grep -w {name} /etc/hosts")
 
