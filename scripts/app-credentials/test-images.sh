@@ -73,7 +73,7 @@ start() {
     mounts+=(-v "$work/$1/api-key:/run/api-key:ro")
   fi
   if [[ -n "$file" ]]; then
-    CREDENTIALS_DIRECTORY="$work/$1" python3 "$script" prepare "$app" --file "$config/$file" --username "$username"
+    CREDENTIALS_DIRECTORY="$work/$1" python3 "$script" prepare "$app" --directory "$config" --file "$file" --username "$username"
   fi
   docker run -d --name "$container" -p "127.0.0.1:$publish:$port" "${options[@]}" "${mounts[@]}" "$image" >/dev/null
   url="http://$(docker port "$container" "$port/tcp" | head -n1)"
@@ -155,6 +155,15 @@ key_status() {
 denied=401
 [[ "$app" == qbittorrent ]] && denied=403
 
+if [[ -z "$file" ]]; then
+  # No app listens on this port.
+  if timeout 60 env CREDENTIALS_DIRECTORY="$work/one" python3 "$script" setup "$app" \
+    --url http://127.0.0.1:1 --username "$username" --timeout 3 2>/dev/null; then
+    fail "the setup is successful without an app"
+  fi
+  printf 'ok   %s: the setup fails when its time is over\n' "$app"
+fi
+
 start one
 wait_ready
 # Jellyfin and Navidrome are open until the setup is complete. Their gates are in the NixOS module.
@@ -195,6 +204,9 @@ case "$app" in
     ;;
 esac
 
+# Prove that the search finds a secret that is there.
+cat "$work/log" "$work/one/password" > "$work/control"
+grep -qFf "$work/one/password" "$work/control" || fail "the secret search does not work"
 for set in one two; do
   for name in password api-key; do
     if [[ -s "$work/$set/$name" ]] && grep -qFf "$work/$set/$name" "$work/log"; then

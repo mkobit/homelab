@@ -237,6 +237,7 @@
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           jellyfinModule = ./modules/jellyfin.nix;
           bazarrModule = ./modules/bazarr.nix;
+          alertingModule = ./modules/alerting.nix;
           appCredentialsModule = ./modules/app-credentials.nix;
         };
 

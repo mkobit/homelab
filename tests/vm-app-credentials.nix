@@ -10,6 +10,7 @@
   tailscaleSidecarModule,
   jellyfinModule,
   bazarrModule,
+  alertingModule,
   appCredentialsModule,
 }:
 
@@ -153,6 +154,7 @@ pkgs.testers.runNixOSTest {
           tailscaleSidecarModule
           jellyfinModule
           bazarrModule
+          alertingModule
           appCredentialsModule
           (fixture "radarr" 7878)
           (fixture "jellyfin" 8096)
@@ -174,6 +176,8 @@ pkgs.testers.runNixOSTest {
         sops.validateSopsFiles = false;
 
         homelab = {
+          # There are no secret files, so the alert units do nothing.
+          alerting.enable = true;
           appCredentials = {
             enable = true;
             sopsFile = "${sopsFixture}/apps.sops.yaml";
@@ -267,6 +271,8 @@ pkgs.testers.runNixOSTest {
           nas.succeed("systemctl kill -s KILL app-setup-jellyfin")
           nas.wait_until_succeeds("systemctl is-failed --quiet app-setup-jellyfin", timeout=30)
           assert not is_active(jellyfin_sidecar), "The sidecar runs after a failed setup"
+          alert = "homelab-alert@app-setup-jellyfin.service.service"
+          nas.wait_until_succeeds(f"journalctl -u {alert} | grep -q .", timeout=30)
           # A client that connects again and again must not start the setup.
           client.fail(f"for i in $(seq 30); do curl -sf --max-time 5 {lan_url} && exit 0; done; exit 1")
           nas.succeed("systemctl is-failed --quiet app-setup-jellyfin")
@@ -293,6 +299,10 @@ pkgs.testers.runNixOSTest {
           nas.wait_until_fails(f"systemctl is-active --quiet {jellyfin_sidecar}", timeout=30)
           wait_until_open()
 
+      with subtest("The access returns after the firewall restarts"):
+          nas.succeed("systemctl restart nftables")
+          wait_until_open()
+
       with subtest("Radarr gets the key from a file and the administrator through the API"):
           nas.wait_for_unit("app-setup-radarr.service")
           nas.wait_for_unit("tailscale-sidecar-radarr.service")
@@ -314,12 +324,25 @@ pkgs.testers.runNixOSTest {
           assert method == "pbkdf2:sha256:600000"
           assert digest == hashlib.pbkdf2_hmac("sha256", secret("bazarr/password").encode(), salt.encode(), 600000).hex()
 
-      with subtest("Bazarr does not start when the settings cannot be written"):
-          nas.succeed(f"cp -p {path} /root/bazarr.yaml && echo '[]' > {path}")
-          nas.fail("systemctl restart podman-bazarr")
-          nas.fail("curl -s --max-time 5 http://127.0.0.1:6767/")
-          nas.succeed(f"cat /root/bazarr.yaml > {path}")
-          nas.succeed("systemctl reset-failed && systemctl start podman-bazarr")
+      with subtest("Bazarr does not start when the settings are not safe, and the log shows no content"):
+          nas.succeed(f"mv {path} /root/bazarr.yaml")
+          other = "/var/lib/torrent-stack/radarr/other.yaml"
+          nas.succeed(f"install -m 0600 -o 1000 -g 1000 /dev/stdin {other} <<< 'marker: OTHER-APP-VALUE'")
+          for unsafe in (
+              f"echo '[]' > {path}",
+              f"echo 'apikey: \"BROKEN-LINE-VALUE' > {path}",
+              f"ln -s {other} {path}",
+              f"mkfifo {path}",
+              f"rmdir /var/lib/bazarr/config/config && ln -s {other.rsplit('/', 1)[0]} /var/lib/bazarr/config/config",
+          ):
+              nas.succeed(f"{unsafe}; chown -h 1000:1000 {path} || true")
+              nas.fail("timeout 60 systemctl restart podman-bazarr")
+              nas.fail("curl -s --max-time 5 http://127.0.0.1:6767/")
+              nas.succeed("systemctl reset-failed; rm -f /var/lib/bazarr/config/config || rm " + path)
+          nas.succeed(f"grep -qx 'marker: OTHER-APP-VALUE' {other}")
+          nas.fail("journalctl --no-pager | grep -E 'OTHER-APP-VALUE|BROKEN-LINE-VALUE'")
+          nas.succeed(f"install -d -o 1000 -g 1000 /var/lib/bazarr/config/config && mv /root/bazarr.yaml {path}")
+          nas.succeed("systemctl start podman-bazarr")
 
       with subtest("qBittorrent settings keep other values and get new secrets"):
           path = "/var/lib/torrent-stack/qbittorrent/qBittorrent/qBittorrent.conf"

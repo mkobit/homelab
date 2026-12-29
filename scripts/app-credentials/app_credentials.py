@@ -18,8 +18,8 @@ import json
 import os
 import re
 import secrets
+import stat
 import sys
-import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -82,19 +82,51 @@ def become(owner):
     os.setresuid(uid, uid, uid)
 
 
-def write_private(path, text):
-    """Replace the file in one step, readable only by the app user."""
-    path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".app-credentials-")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            file.write(text)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        os.unlink(temporary)
-        raise
+class AppFile:
+    """A config file in a folder that the app controls.
+
+    The app can put links or special files there. Never follow a link, because it can point to the
+    files of a different app that has the same user.
+    """
+
+    def __init__(self, directory, relative):
+        *parents, self.name = Path(relative).parts
+        if not parents or ".." in parents or Path(relative).is_absolute():
+            raise SetupError("The file must be in a subfolder of the app folder.")
+        self.folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        for parent in parents:
+            try:
+                os.mkdir(parent, 0o750, dir_fd=self.folder)
+            except FileExistsError:
+                pass
+            self.folder = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.folder)
+
+    def read(self):
+        """Return the text, or None if there is no file."""
+        try:
+            # O_NONBLOCK: a pipe must not stop the unit.
+            descriptor = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.folder)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(descriptor, encoding="utf-8") as file:
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise SetupError("The config file is not a regular file.")
+            return file.read()
+
+    def write(self, text):
+        """Replace the file in one step, readable only by the app user."""
+        temporary = f".app-credentials-{secrets.token_hex(8)}"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        descriptor = os.open(temporary, flags, 0o600, dir_fd=self.folder)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(temporary, self.name, src_dir_fd=self.folder, dst_dir_fd=self.folder)
+        except BaseException:
+            os.unlink(temporary, dir_fd=self.folder)
+            raise
 
 
 def pbkdf2(algorithm, password, salt, iterations):
@@ -137,11 +169,10 @@ def set_ini_values(text, section, values):
     return "\n".join(kept) + "\n"
 
 
-def prepare_qbittorrent(path, username, password, api_key):
+def prepare_qbittorrent(file, username, password, api_key):
     salt = secrets.token_bytes(16)
     digest = pbkdf2("sha512", password, salt, 100_000)
     encoded = ":".join(base64.b64encode(part).decode() for part in (salt, digest))
-    text = path.read_text(encoding="utf-8") if path.exists() else QBITTORRENT_FIRST
     values = {
         r"WebUI\Username": username,
         r"WebUI\Password_PBKDF2": f'"@ByteArray({encoded})"',
@@ -151,15 +182,19 @@ def prepare_qbittorrent(path, username, password, api_key):
         r"WebUI\AuthSubnetWhitelistEnabled": "false",
         r"WebUI\ReverseProxySupportEnabled": "false",
     }
-    write_private(path, set_ini_values(text, "Preferences", values))
+    file.write(set_ini_values(file.read() or QBITTORRENT_FIRST, "Preferences", values))
 
 
-def prepare_bazarr(path, username, password, api_key):
+def prepare_bazarr(file, username, password, api_key):
     import yaml
 
-    config = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        config = yaml.safe_load(file.read() or "{}")
+    except yaml.YAMLError:
+        # The error text contains lines of the file, and the file contains keys.
+        raise SetupError("The Bazarr configuration is not correct YAML.") from None
     if not isinstance(config, dict) or not isinstance(config.setdefault("auth", {}), dict):
-        raise SetupError(f"{path} is not a Bazarr configuration.")
+        raise SetupError("The file is not a Bazarr configuration.")
     salt = secrets.token_hex(8)
     digest = pbkdf2("sha256", password, salt.encode(), 600_000).hex()
     config["auth"].update(
@@ -168,7 +203,7 @@ def prepare_bazarr(path, username, password, api_key):
         password=f"pbkdf2:sha256:600000${salt}${digest}",
         apikey=api_key,
     )
-    write_private(path, yaml.safe_dump(config, allow_unicode=True))
+    file.write(yaml.safe_dump(config, allow_unicode=True))
 
 
 # --- API ---
@@ -183,6 +218,8 @@ class Client:
             raise SetupError("The URL must be http://127.0.0.1:<port>.")
         self.port = parts.port
         self.deadline = deadline
+        # True after this run creates an administrator. Then a sign-in must work.
+        self.created = False
 
     def request(self, method, path, *, data=None, form=None, headers=None):
         headers = dict(headers or {})
@@ -253,16 +290,10 @@ def setup_jellyfin(_app, client, username, password, _api_key):
     if client.wait("/Startup/Configuration", wanted=(200, 401)) == 401:
         if json.loads(client.expect(200, "GET", "/System/Info/Public")).get("StartupWizardCompleted") is not True:
             raise SetupError("The first-run wizard is closed, but it is not complete.")
-        return KEPT
-    settings = {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"}
-    client.expect(204, "POST", "/Startup/Configuration", data=settings)
-    # This request makes the first user, and the next one gives it a name and a password.
-    client.expect(200, "GET", "/Startup/User")
-    client.expect(204, "POST", "/Startup/User", data={"Name": username, "Password": password})
-    remote = {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False}
-    client.expect(204, "POST", "/Startup/RemoteAccess", data=remote)
-    client.expect(204, "POST", "/Startup/Complete")
-    client.expect(401, "GET", "/Startup/User")
+        if not client.created:
+            return KEPT
+    else:
+        run_jellyfin_wizard(client, username, password)
     identity = 'MediaBrowser Client="homelab", Device="nas", DeviceId="homelab-setup", Version="1"'
     login = {"Username": username, "Pw": password}
     session = json.loads(
@@ -273,14 +304,29 @@ def setup_jellyfin(_app, client, username, password, _api_key):
     return "Created the administrator."
 
 
+def run_jellyfin_wizard(client, username, password):
+    settings = {"UICulture": "en-US", "MetadataCountryCode": "US", "PreferredMetadataLanguage": "en"}
+    client.expect(204, "POST", "/Startup/Configuration", data=settings)
+    # This request makes the first user, and the next one gives it a name and a password.
+    client.expect(200, "GET", "/Startup/User")
+    client.expect(204, "POST", "/Startup/User", data={"Name": username, "Password": password})
+    remote = {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False}
+    client.expect(204, "POST", "/Startup/RemoteAccess", data=remote)
+    client.created = True
+    client.expect(204, "POST", "/Startup/Complete")
+    client.expect(401, "GET", "/Startup/User")
+
+
 def setup_navidrome(_app, client, username, password, _api_key):
     login = {"username": username, "password": password}
     client.wait("/ping")
     status, _, _ = client.request("POST", "/auth/createAdmin", data=login)
-    if status == 403:
-        return KEPT
-    if status != 200:
+    if status == 200:
+        client.created = True
+    elif status != 403:
         raise SetupError(f"POST /auth/createAdmin gave status {status}.")
+    if not client.created:
+        return KEPT
     client.expect(200, "POST", "/auth/login", data=login)
     return "Created the administrator."
 
@@ -317,14 +363,15 @@ def main():
     commands.add_parser("generate")
     prepare = commands.add_parser("prepare")
     prepare.add_argument("app", choices=sorted(PREPARE))
-    prepare.add_argument("--file", type=Path, required=True)
+    prepare.add_argument("--directory", type=Path, required=True, help="folder that the app controls")
+    prepare.add_argument("--file", required=True, help="path of the config file in that folder")
     prepare.add_argument("--username", required=True)
     prepare.add_argument("--owner", metavar="UID:GID", help="change from root to this user after the secrets are read")
     setup = commands.add_parser("setup")
     setup.add_argument("app", choices=sorted(SETUP))
     setup.add_argument("--url", required=True)
     setup.add_argument("--username", required=True)
-    setup.add_argument("--timeout", type=int, default=600, help="seconds for all attempts together")
+    setup.add_argument("--timeout", type=int, default=180, help="seconds for all attempts together")
     options = parser.parse_args()
 
     if options.command == "generate":
@@ -336,7 +383,7 @@ def main():
     if options.command == "prepare":
         if options.owner:
             become(options.owner)
-        PREPARE[options.app](options.file, options.username, password, api_key)
+        PREPARE[options.app](AppFile(options.directory, options.file), options.username, password, api_key)
         print(f"{options.app}: wrote the sign-in settings.")
     else:
         message = setup_until(options.app, options.url, options.username, password, api_key, options.timeout)
@@ -348,3 +395,5 @@ if __name__ == "__main__":
         main()
     except ERRORS as error:
         sys.exit(f"ERROR: {describe(error)}")
+    except Exception as error:  # A traceback can contain a secret.
+        sys.exit(f"ERROR: {type(error).__name__}")

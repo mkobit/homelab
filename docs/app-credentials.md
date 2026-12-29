@@ -20,12 +20,12 @@ nix develop -c bash -o pipefail -c '
 
 **Warning:** The command replaces an existing file. To change one value, use `sops edit secrets/apps.sops.yaml`.
 
-Then set these options in the NAS configuration:
+Then set these options in the NAS configuration. The path is relative to the file that contains it. This example is for a file in `hosts/nas`:
 
 ```nix
 homelab.appCredentials = {
   enable = true;
-  sopsFile = ./secrets/apps.sops.yaml;
+  sopsFile = ../../secrets/apps.sops.yaml;
 };
 ```
 
@@ -50,11 +50,15 @@ Do not change the password of the first six apps in the app itself. The next sta
 
 ## If an app does not open
 
-The app stays closed while its setup fails. After 10 minutes of attempts, the NAS sends an alert. Read the reason, correct it, and then start the app again:
+The app stays closed while its setup fails. After 3 minutes of attempts, the NAS sends an alert. Read the reason, correct it, and then run the setup again:
 
 ```bash
 journalctl -u app-setup-radarr
-systemctl restart podman-radarr
+systemctl restart app-setup-radarr
 ```
 
-For qBittorrent and Bazarr, the unit is `app-prepare-<app>`.
+Do not restart the app itself during a long database update, because that stops the update.
+
+For qBittorrent and Bazarr, read `journalctl -u app-prepare-<app>`, and then start the app with `systemctl restart podman-<app>`.
+
+If you restart an app while its setup runs, you can get one false alert.

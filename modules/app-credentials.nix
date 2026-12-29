@@ -25,18 +25,18 @@ let
     prowlarr = mkArr;
     qbittorrent = {
       apiKey = true;
-      prepare = rec {
+      prepare = {
         directory = "${config.homelab.torrentStack.configRoot}/qbittorrent";
-        file = "${directory}/qBittorrent/qBittorrent.conf";
+        file = "qBittorrent/qBittorrent.conf";
         uid = config.homelab.torrentStack.puid;
         gid = config.homelab.torrentStack.pgid;
       };
     };
     bazarr = {
       apiKey = true;
-      prepare = rec {
+      prepare = {
         directory = config.homelab.bazarr.configDir;
-        file = "${directory}/config/config.yaml";
+        file = "config/config.yaml";
         uid = config.homelab.bazarr.puid;
         gid = config.homelab.bazarr.pgid;
       };
@@ -93,6 +93,14 @@ let
     ProtectHome = true;
     ProtectProc = "invisible";
     CapabilityBoundingSet = "";
+    LockPersonality = true;
+    ProtectClock = true;
+    ProtectControlGroups = true;
+    ProtectKernelLogs = true;
+    ProtectKernelModules = true;
+    ProtectKernelTunables = true;
+    RestrictNamespaces = true;
+    RestrictSUIDSGID = true;
     SystemCallFilter = "@system-service";
     SystemCallArchitectures = "native";
   };
@@ -188,6 +196,8 @@ in
                     ExecStart = command [
                       "prepare"
                       name
+                      "--directory"
+                      method.prepare.directory
                       "--file"
                       method.prepare.file
                       # The app user has no account on the host, so systemd cannot select it.
@@ -199,8 +209,18 @@ in
                       "CAP_SETGID"
                       "CAP_SETUID"
                     ];
+                    # Hide the folders of the other apps, because they can have the same user.
+                    TemporaryFileSystem = map (path: "${path}:ro") (
+                      lib.unique [
+                        "/var/lib"
+                        (dirOf method.prepare.directory)
+                      ]
+                    );
+                    BindPaths = [ method.prepare.directory ];
                     ReadWritePaths = [ method.prepare.directory ];
                     PrivateNetwork = true;
+                    RestrictAddressFamilies = "none";
+                    TimeoutStartSec = "2min";
                   };
                 };
               }) withPrepare
@@ -213,9 +233,12 @@ in
                     bindsTo = [ "podman-${name}.service" ];
                     after = [ "podman-${name}.service" ];
                     wantedBy = [ "podman-${name}.service" ];
-                    # The script tries again for 10 minutes. Then the unit fails, and that sends an alert.
+                    # The script tries again for 3 minutes. Then the unit fails, and that sends an alert.
                     # Each start of the app gives new attempts, so there is no start limit.
                     startLimitIntervalSec = 0;
+                    # A deploy can wait for this unit. scripts/deploy.sh permits 5 minutes, and then the
+                    # NAS goes back to the previous system.
+                    restartIfChanged = false;
                     serviceConfig = hardening // {
                       ExecStart = command [
                         "setup"
@@ -225,7 +248,7 @@ in
                       ];
                       LoadCredential = credentials name method;
                       RemainAfterExit = true;
-                      TimeoutStartSec = "15min";
+                      TimeoutStartSec = "4min";
                       DynamicUser = true;
                       RestrictAddressFamilies = "AF_INET";
                       IPAddressDeny = "any";
@@ -237,20 +260,26 @@ in
                     };
                   };
                 }
+                // {
+                  # Give the sidecar time to stop after a crash, before the app starts again.
+                  "podman-${name}".serviceConfig.RestartSec = "5s";
+                }
                 # Nobody can reach the app from another device before it has an administrator.
+                # Only the setup starts the sidecar, so a boot or a deploy does not wait for it.
                 // lib.concatMapAttrs (unit: _: {
                   ${unit} = {
                     bindsTo = [ "${setupUnit name}.service" ];
                     after = [ "${setupUnit name}.service" ];
-                    wantedBy = [ "${setupUnit name}.service" ];
+                    wantedBy = lib.mkForce [ "${setupUnit name}.service" ];
+                    serviceConfig.TimeoutStopSec = "4s";
                   };
-                  "${unit}-serve".wantedBy = [ "${unit}.service" ];
+                  "${unit}-serve".wantedBy = lib.mkForce [ "${unit}.service" ];
                 }) (lib.genAttrs (sidecarUnits name) (_: null))
               ) withSetup
             );
 
-            # The socket opens after the setup, so a client cannot start the setup. The default dependencies put a socket before all services,
-            # so replace them.
+            # The socket opens after the setup, so a client cannot start the setup. The default
+            # dependencies put a socket before all services, so replace them.
             sockets.jellyfin-lan = lib.mkIf jellyfinLan {
               wantedBy = lib.mkForce [ "${setupUnit "jellyfin"}.service" ];
               bindsTo = [ "${setupUnit "jellyfin"}.service" ];
