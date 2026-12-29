@@ -128,6 +128,12 @@ in
       description = "SOPS file with the keys apps.<app>.password and apps.<app>.api_key. See docs/app-credentials.md.";
     };
 
+    setupTimeoutSec = lib.mkOption {
+      type = lib.types.ints.between 30 3000;
+      default = 180;
+      description = "Time for all setup attempts after an app starts. A large database update can need more. Then give scripts/deploy.sh a --rollback-after value that is more than two times this value plus one minute.";
+    };
+
     sopsSecrets = lib.mkOption {
       type = lib.types.attrsOf (lib.types.listOf lib.types.str);
       internal = true;
@@ -233,7 +239,7 @@ in
                     bindsTo = [ "podman-${name}.service" ];
                     after = [ "podman-${name}.service" ];
                     wantedBy = [ "podman-${name}.service" ];
-                    # The script tries again for 3 minutes. Then the unit fails, and that sends an alert.
+                    # The script tries again until setupTimeoutSec. Then the unit fails, and that sends an alert.
                     # Each start of the app gives new attempts, so there is no start limit.
                     startLimitIntervalSec = 0;
                     # A deploy can wait for this unit. scripts/deploy.sh permits 5 minutes, and then the
@@ -245,10 +251,12 @@ in
                         name
                         "--url"
                         "http://127.0.0.1:${toString apps.${name}.port}"
+                        "--timeout"
+                        (toString cfg.setupTimeoutSec)
                       ];
                       LoadCredential = credentials name method;
                       RemainAfterExit = true;
-                      TimeoutStartSec = "4min";
+                      TimeoutStartSec = cfg.setupTimeoutSec + 60;
                       DynamicUser = true;
                       RestrictAddressFamilies = "AF_INET";
                       IPAddressDeny = "any";

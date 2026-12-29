@@ -59,6 +59,18 @@ systemctl restart app-setup-radarr
 
 Do not restart the app itself during a long database update, because that stops the update.
 
+If the log of Jellyfin or Navidrome shows that the new administrator cannot sign in, delete the new app state before you run the setup again. The next setup accepts an administrator that exists, and it does not test the password.
+
+## Before a large app update
+
+A database update can be longer than the 3 minutes for the setup. Then the deploy fails, and the NAS goes back to the previous system during the update. Set a longer time before such an update, for example 25 minutes:
+
+```nix
+homelab.appCredentials.setupTimeoutSec = 1500;
+```
+
+Then deploy with `scripts/deploy.sh --rollback-after 3600`. The deploy can use half of that time.
+
 For qBittorrent and Bazarr, read `journalctl -u app-prepare-<app>`, and then start the app with `systemctl restart podman-<app>`.
 
 If you restart an app while its setup runs, you can get one false alert.

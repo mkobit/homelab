@@ -333,10 +333,13 @@ pkgs.testers.runNixOSTest {
               f"echo 'apikey: \"BROKEN-LINE-VALUE' > {path}",
               f"ln -s {other} {path}",
               f"mkfifo {path}",
+              f"truncate -s 2M {path}",
               f"rmdir /var/lib/bazarr/config/config && ln -s {other.rsplit('/', 1)[0]} /var/lib/bazarr/config/config",
           ):
               nas.succeed(f"{unsafe}; chown -h 1000:1000 {path} || true")
               nas.fail("timeout 60 systemctl restart podman-bazarr")
+              # A unit that waits forever must not pass.
+              nas.succeed("systemctl is-failed --quiet app-prepare-bazarr")
               nas.fail("curl -s --max-time 5 http://127.0.0.1:6767/")
               nas.succeed("systemctl reset-failed; rm -f /var/lib/bazarr/config/config || rm " + path)
           nas.succeed(f"grep -qx 'marker: OTHER-APP-VALUE' {other}")

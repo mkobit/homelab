@@ -34,6 +34,10 @@ API_KEY_PATTERN = {
 APPS = [*API_KEY_PATTERN, "jellyfin", "navidrome"]
 
 
+# An app can make a very large file. The real files have some kilobytes.
+MAX_CONFIG = 1_000_000
+
+
 class SetupError(Exception):
     """A message that is safe for the journal."""
 
@@ -111,7 +115,10 @@ class AppFile:
         with os.fdopen(descriptor, encoding="utf-8") as file:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise SetupError("The config file is not a regular file.")
-            return file.read()
+            text = file.read(MAX_CONFIG + 1)
+            if len(text) > MAX_CONFIG:
+                raise SetupError("The config file is too large.")
+            return text
 
     def write(self, text):
         """Replace the file in one step, readable only by the app user."""
