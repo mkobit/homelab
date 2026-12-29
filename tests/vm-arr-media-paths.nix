@@ -186,11 +186,13 @@ pkgs.testers.runNixOSTest {
               "add chain inet probe pre { type filter hook prerouting priority -350; }; "
               f"add rule inet probe pre iifname br-{source} ip daddr {address} tcp dport {port} counter'"
           )
-          nas.fail(f"podman exec {source} wget -q -T 1 -O - http://{address}:{port}/")
+          # Open a TCP connection only, because an HTTP error also makes wget fail.
+          nas.fail(f"podman exec {source} nc -z -w 1 {address} {port}")
           nas.fail("nft list table inet probe | grep -F 'packets 0 '")
 
       with subtest("Paths that are not in the list are closed"):
           nas.succeed("systemctl start podman-radarr")
+          nas.succeed("podman exec radarr nc -z -w 5 qbittorrent 8080")
           gateways = {"radarr": "10.89.103.1", "prowlarr": "10.89.106.1", "bazarr": "10.89.107.1"}
           closed = {
               "radarr": [8989, 8686, 6767],

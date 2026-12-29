@@ -232,6 +232,10 @@ pkgs.testers.runNixOSTest {
     def fetch(source, host, port):
         return f"podman exec {source} wget -q -T 1 -O - http://{host}:{port}/"
 
+    # Open a TCP connection only, because an HTTP error also makes wget fail.
+    def connect(address, port):
+        return f"nc -z -w 1 {address} {port}"
+
     # Fail the connection, and prove that its packets arrived at the firewall.
     def assert_blocked(source, address, port, interface=None, command=None):
         nas.succeed(
@@ -239,7 +243,7 @@ pkgs.testers.runNixOSTest {
             "add chain inet probe pre { type filter hook prerouting priority -350; }; "
             f"add rule inet probe pre iifname {interface or f"br-{source}"} ip daddr {address} tcp dport {port} counter'"
         )
-        nas.fail(command or fetch(source, address, port))
+        nas.fail(command or f"podman exec {source} {connect(address, port)}")
         rules = json.loads(nas.succeed("nft --json list table inet probe"))["nftables"]
         packets = [
             part["counter"]["packets"] for item in rules for part in item.get("rule", {}).get("expr", []) if "counter" in part
@@ -249,6 +253,7 @@ pkgs.testers.runNixOSTest {
     with subtest("The listed path works with the name of the destination"):
         # The first connection also starts the proxy.
         assert "beta-ok" in nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
+        nas.succeed(f"podman exec alpha {connect('beta', 9112)}")
 
     with subtest("All other paths are closed: other apps, the reverse direction, and other ports"):
         for source in ports:
@@ -276,7 +281,7 @@ pkgs.testers.runNixOSTest {
         assert_blocked(
             "default", gateways["alpha"], 9112, "podman0",
             "podman run --rm --pull never localhost/app-network-fixture:test "
-            f"wget -q -T 1 -O - http://{gateways['alpha']}:9112/",
+            + connect(gateways["alpha"], 9112),
         )
 
     with subtest("A port that a container publishes on a host address is closed to other apps"):
