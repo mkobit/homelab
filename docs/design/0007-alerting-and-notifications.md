@@ -4,8 +4,7 @@ Status: **Accepted** (`homelab-fk3.6`). Built in `homelab-fk3.7`. Tests with the
 
 ## Context
 
-This document synthesizes the Elephant-Goldfish Model (EGM) review across `egm-design`, `egm-zoom-out`, and `egm-implementation-readiness` for `homelab-fk3.5`.
-It defines the host failure alerting and dead-man's-switch architecture for `BR-01`–`BR-07`, [ADR 0004](0004-backups-and-volume-isolation.md), and [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md).
+This document defines the host failure alerting and dead-man's-switch architecture for `BR-01`–`BR-07`, [ADR 0004](0004-backups-and-volume-isolation.md), and [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md).
 
 The alerting design must satisfy five constraints:
 - Keep zero public ingress (`BR-01`) and route outbound alerts through the host network namespace outside `vpn-netns` (`BR-02`).
@@ -150,10 +149,3 @@ Verify six behaviors in the offline VM suite:
 
 The suite also checks a real backup with a damaged database, a backup that is stopped, a real ZFS device fault, missing secrets at boot, disabled alerting, retries, and injected text.
 [vm-torrent-vpn.nix](../../tests/vm-torrent-vpn.nix) checks the VPN alerts and a VPN stop during a leak check.
-
-## Human approval gate (`homelab-fk3.6`)
-
-Resolve these three decisions in `homelab-fk3.6` before implementing `homelab-fk3.7`:
-1. Approve hosted `ntfy.sh` (outbound HTTPS `POST`, no SMTP in v1) as the failure push channel.
-2. Approve `ntfy` scheduled-delivery daily backup DMS (`36h` default delay, bounded `<= 72h`, default off until verified on `ntfy.sh`; updated in `homelab-yvc` from Healthchecks.io) and deferring a separate host liveness DMS.
-3. Confirm `ZED_NOTIFY_VERBOSE = false` and `homelab.alerting.enable = true` as defaults on `hosts/nas`.

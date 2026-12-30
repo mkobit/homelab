@@ -40,4 +40,4 @@ Use the documents dataset's existing Sanoid policy and send the read-only snapsh
 - Verify that an app failure triggers the existing alert path, monitoring sees a failed HTTP probe, and restarting the app returns the probe to healthy without a scan.
 - In the periodic restore drill, restore a roughly 100 MB sample with book files plus the staged SQLite export and metadata. Check the sample file checksums and SQLite integrity. Start the pinned release in an isolated environment and verify that a recovered account can open the restored title and resume progress.
 
-Review service selection, storage layout, and the proposed family access grant in `homelab-rw8.9` before implementation. Apply the repository Security / Design Gate to the tailnet policy and backup changes.
+Apply the repository Security / Design Gate to the tailnet policy and backup changes.

@@ -54,10 +54,9 @@ Any local process can open the loopback sockets, so the app password is the prot
 
 Setup steps in the apps:
 
-1. Read the temporary qBittorrent password in the container log, and set a permanent password.
-2. In Prowlarr and in each manager, set the sign-in method, user name, and password immediately after the first start. Before this step, the app gives its API key to each client that can connect.
-3. In each manager, set the download client to host `qbittorrent`, port `8080`, with the qBittorrent user name and password.
-4. Connect Prowlarr to the managers with `http://prowlarr:9696` and `http://radarr:7878`, `http://sonarr:8989`, or `http://lidarr:8686`.
+1. Provision administrator credentials and API keys from SOPS with `homelab.appCredentials` ([App credentials](../app-credentials.md)). Do not create accounts or change passwords for qBittorrent, Prowlarr, or the `*arr` apps by hand.
+2. In each manager, set the download client to host `qbittorrent`, port `8080`, with the qBittorrent credentials from SOPS.
+3. Connect Prowlarr to the managers with `http://prowlarr:9696` and `http://radarr:7878`, `http://sonarr:8989`, or `http://lidarr:8686`.
 
 ## Rejected option
 
