@@ -69,6 +69,28 @@ let
     in
     builtins.any (suffix: normalized == suffix || lib.hasSuffix suffix normalized) forbiddenRoots;
 
+  isSameOrChild =
+    base: path:
+    let
+      normBase = lib.removeSuffix "/" base;
+      normPath = lib.removeSuffix "/" path;
+    in
+    normPath == normBase || lib.hasPrefix "${normBase}/" normPath;
+
+  includesDataset =
+    dataset: job:
+    let
+      paths = job.paths or [ ];
+      datasetName = lib.removePrefix "${dataPoolName}/" dataset;
+      roots = [
+        defaultDataRoot
+        cfg.prepare.stagingRoot
+      ];
+    in
+    builtins.any (root: builtins.any (path: isSameOrChild "${root}/${datasetName}" path) paths) roots;
+
+  isKeeperJob = name: name == "keepers" || lib.hasInfix "keeper" name;
+
   postgresPkg =
     if (config.services.postgresql.enable or false) then
       config.services.postgresql.package
@@ -474,6 +496,24 @@ in
       {
         assertion = !(builtins.any isForbiddenPath cfg.paths);
         message = "homelab.backups.paths must not include replaceable media or download roots (/media, /movies, /tv, /downloads, /subtitles, /bazarr) (BR-05)";
+      }
+      {
+        assertion =
+          !(lib.elem "${dataPoolName}/media" cfg.prepare.zfsDatasets)
+          && !(lib.any (includesDataset "${dataPoolName}/media") (
+            lib.attrValues config.services.restic.backups
+          ));
+        message = "No restic backup job may include ${dataPoolName}/media (BR-05, ADR 0004)";
+      }
+      {
+        assertion =
+          !(lib.elem "${dataPoolName}/keepers" cfg.prepare.zfsDatasets)
+          && lib.all (
+            name:
+            isKeeperJob name
+            || !(includesDataset "${dataPoolName}/keepers" config.services.restic.backups.${name})
+          ) (lib.attrNames config.services.restic.backups);
+        message = "Only a keeper backup job may include ${dataPoolName}/keepers (BR-05, ADR 0004)";
       }
       {
         assertion = lib.all (

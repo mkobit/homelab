@@ -59,38 +59,47 @@ let
   ];
   librarySubdirs = lib.unique cfg.librarySubdirs;
 
-  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" ''
-    set -euo pipefail
+  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" (
+    ''
+      set -euo pipefail
 
-    realpath=${pkgs.coreutils}/bin/realpath
+      realpath=${pkgs.coreutils}/bin/realpath
 
-    # A host without playback libraries may not have created the media root yet.
-    IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
+      # A host without playback libraries may not have created the media root yet.
+      IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
 
-    for name in ${lib.escapeShellArgs librarySubdirs}; do
-      library_path="''${media_root%/}/$name"
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
-         [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
-        printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+      for name in ${lib.escapeShellArgs librarySubdirs}; do
+        library_path="''${media_root%/}/$name"
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
+           [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
+          printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+          exit 1
+        fi
+      done
+
+      for state_path in ${lib.escapeShellArgs stateDirectories}; do
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
+           [[ ! -d "$resolved" ]]; then
+          printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
+          exit 1
+        fi
+
+        if [[ "$resolved" == "$media_root" ||
+              "$resolved" == "''${media_root%/}/"* ||
+              "$media_root" == "''${resolved%/}/"* ]]; then
+          printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
+          exit 1
+        fi
+      done
+    ''
+    + lib.optionalString (cfg.keepersDir != null) ''
+      if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
+         [[ ! -d "$keepers_resolved" ]]; then
+        printf 'Jellyfin keepers directory is unavailable: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
         exit 1
       fi
-    done
-
-    for state_path in ${lib.escapeShellArgs stateDirectories}; do
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
-         [[ ! -d "$resolved" ]]; then
-        printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
-        exit 1
-      fi
-
-      if [[ "$resolved" == "$media_root" ||
-            "$resolved" == "''${media_root%/}/"* ||
-            "$media_root" == "''${resolved%/}/"* ]]; then
-        printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
-        exit 1
-      fi
-    done
-  '';
+    ''
+  );
 
   normalizePath =
     path:
@@ -222,6 +231,15 @@ in
       '';
     };
 
+    keepersDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Optional host directory holding hard-to-replace keeper media
+        (tank/keepers, ADR 0004). Mounted read-only at /data/keepers when set.
+      '';
+    };
+
     librarySubdirs = lib.mkOption {
       type = lib.types.listOf (
         lib.types.addCheck (lib.types.strMatching "[^/,:[:cntrl:]]+") (
@@ -348,6 +366,15 @@ in
         message = "Jellyfin configDir and cacheDir must be separate from dataRoot.";
       }
       {
+        assertion =
+          cfg.keepersDir == null
+          || (
+            !(pathsOverlap cfg.keepersDir cfg.dataRoot)
+            && lib.all (directory: !(pathsOverlap directory cfg.keepersDir)) stateDirectories
+          );
+        message = "Jellyfin keepersDir must be separate from dataRoot, configDir, and cacheDir.";
+      }
+      {
         assertion = !cfg.vaapi.enable || !cfg.vaapi.enableAv1Decode;
         message = "homelab.jellyfin.vaapi.enableAv1Decode must be false when VA-API is enabled on AMD Vega iGPUs.";
       }
@@ -412,7 +439,8 @@ in
             "${cfg.configDir}:/config"
             "${cfg.cacheDir}:/cache"
           ]
-          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs;
+          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs
+          ++ lib.optional (cfg.keepersDir != null) "${cfg.keepersDir}:/data/keepers:ro";
           environment = {
             TZ = cfg.timezone;
           }

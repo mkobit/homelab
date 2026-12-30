@@ -45,6 +45,8 @@ in
       "${poolName}/documents".useTemplate = [ "irreplaceable" ];
       # Optional local snapshots for replaceable media; excluded from offsite restic backups (BR-05).
       "${poolName}/media".useTemplate = [ "media" ];
+      # Hard-to-replace media moved from media; only a keeper backup job includes it (ADR 0004).
+      "${poolName}/keepers".useTemplate = [ "media" ];
     };
   };
 
@@ -140,6 +142,10 @@ in
             options."com.sun:auto-snapshot" = "false";
           };
           media = {
+            type = "zfs_fs";
+            options."com.sun:auto-snapshot" = "false";
+          };
+          keepers = {
             type = "zfs_fs";
             options."com.sun:auto-snapshot" = "false";
           };
