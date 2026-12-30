@@ -62,7 +62,9 @@ let
     ipam_options.driver = "host-local";
   };
 
-  secretFiles = cfg.environmentFiles ++ lib.optional (cfg.tailscaleSidecar.authKeyFile != null) cfg.tailscaleSidecar.authKeyFile;
+  secretFiles =
+    cfg.environmentFiles
+    ++ lib.optional (cfg.tailscaleSidecar.authKeyFile != null) cfg.tailscaleSidecar.authKeyFile;
 
   noBackupDirs = [
     "${cfg.stateDir}/postgres"
@@ -251,10 +253,8 @@ in
     homelab = {
       firewall = {
         httpsBridges = lib.optional cfg.allowInternet uiBridge;
-        isolatedBridges = [
-          internalBridge.interface
-        ]
-        ++ lib.optional (!cfg.allowInternet) uiBridge.interface;
+        isolatedBridges =
+          [ internalBridge.interface ] ++ lib.optional (!cfg.allowInternet) uiBridge.interface;
       };
 
       backups.prepare = {
@@ -289,12 +289,16 @@ in
         podman-immich-server = {
           bindsTo = [ "nftables.service" ];
           after = [ "nftables.service" ];
-          wantedBy = lib.optional config.virtualisation.oci-containers.containers.immich-server.autoStart "nftables.service";
+          wantedBy =
+            lib.optional config.virtualisation.oci-containers.containers.immich-server.autoStart
+              "nftables.service";
           restartTriggers = [
             uiNetworkFile
             internalNetworkFile
           ];
-          unitConfig.ConditionPathExists = lib.mkIf (cfg.environmentFiles != [ ]) cfg.environmentFiles;
+          unitConfig.ConditionPathExists = lib.mkIf (
+            cfg.environmentFiles != [ ]
+          ) cfg.environmentFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${uiNetworkName}.json /etc/static/containers/networks/${internalNetworkName}.json"
           ];
@@ -302,7 +306,9 @@ in
 
         podman-immich-postgres = {
           restartTriggers = [ internalNetworkFile ];
-          unitConfig.ConditionPathExists = lib.mkIf (cfg.environmentFiles != [ ]) cfg.environmentFiles;
+          unitConfig.ConditionPathExists = lib.mkIf (
+            cfg.environmentFiles != [ ]
+          ) cfg.environmentFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${internalNetworkName}.json"
           ];
@@ -356,12 +362,17 @@ in
               REDIS_HOSTNAME = "immich-valkey";
               IMMICH_CONFIG_BACKUP_DATABASE_ENABLED = "false";
               IMMICH_MACHINE_LEARNING_ENABLED =
-                if cfg.machineLearning.enable || cfg.machineLearning.remoteUrl != null then "true" else "false";
+                if cfg.machineLearning.enable || cfg.machineLearning.remoteUrl != null then
+                  "true"
+                else
+                  "false";
             }
             // lib.optionalAttrs (cfg.machineLearning.remoteUrl != null) {
               IMMICH_MACHINE_LEARNING_URL = cfg.machineLearning.remoteUrl;
             }
-            // lib.optionalAttrs (cfg.machineLearning.remoteUrl == null && cfg.machineLearning.enable) {
+            // lib.optionalAttrs (
+              cfg.machineLearning.remoteUrl == null && cfg.machineLearning.enable
+            ) {
               IMMICH_MACHINE_LEARNING_URL = "http://immich-machine-learning:3003";
             }
             // lib.optionalAttrs cfg.vaapi.enable {

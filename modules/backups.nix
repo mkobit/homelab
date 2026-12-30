@@ -22,6 +22,8 @@ let
 
   immichUploadLocation = config.homelab.immich.uploadLocation or "${defaultDataRoot}/photos";
 
+  dbContainer = lib.optionalString (cfg.prepare.dbContainer != null) cfg.prepare.dbContainer;
+
   stagedDatasets = lib.optionals cfg.prepare.enable cfg.prepare.zfsDatasets;
 
   # Mount target of a dataset snapshot: <stagingRoot>/<dataset name without the pool>.
@@ -235,7 +237,7 @@ let
     export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
     export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
     export DB_USER=${lib.escapeShellArg cfg.prepare.dbUser}
-    export DB_CONTAINER=${lib.escapeShellArg (lib.optionalString (cfg.prepare.dbContainer != null) cfg.prepare.dbContainer)}
+    export DB_CONTAINER=${lib.escapeShellArg dbContainer}
     export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
     export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
     export PG_DUMP_LOCK_WAIT_TIMEOUT=${lib.escapeShellArg (toString cfg.prepare.pgDumpLockWaitTimeout)}
