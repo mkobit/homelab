@@ -130,7 +130,12 @@ let
       lidarr
       ;
   };
+  enabledServices = lib.filterAttrs (_: svc: svc.enable) allServices;
   enabledSidecars = lib.filterAttrs (_: svc: svc.enable && svc.tailscaleSidecar.enable) allServices;
+  mkConfigDirRule =
+    name:
+    "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${toString allServices.${name}.pgid} -";
+  prowlarrLimits = linuxserver.limits (ownerOf cfg.prowlarr);
 
   allEnvFiles = lib.concatLists (
     lib.mapAttrsToList (_: svc: lib.optionals svc.enable svc.environmentFiles) allServices
@@ -365,15 +370,11 @@ in
         message = "torrentStack environmentFiles must not reference /nix/store paths (BR-03).";
       }
       {
-        assertion = lib.allUnique (
-          lib.mapAttrsToList (_: svc: svc.puid) (lib.filterAttrs (_: svc: svc.enable) allServices)
-        );
+        assertion = lib.allUnique (lib.mapAttrsToList (_: svc: svc.puid) enabledServices);
         message = "Each enabled torrentStack service must use a distinct puid (homelab-bku).";
       }
       {
-        assertion = lib.allUnique (
-          lib.mapAttrsToList (_: svc: svc.pgid) (lib.filterAttrs (_: svc: svc.enable) allServices)
-        );
+        assertion = lib.allUnique (lib.mapAttrsToList (_: svc: svc.pgid) enabledServices);
         message = "Each enabled torrentStack service must use a distinct pgid (homelab-bku).";
       }
     ]
@@ -428,9 +429,7 @@ in
     };
 
     users = lib.mkMerge (
-      map (name: linuxserver.account (ownerOf allServices.${name})) (
-        lib.attrNames (lib.filterAttrs (_: svc: svc.enable) allServices)
-      )
+      map (name: linuxserver.account (ownerOf enabledServices.${name})) (lib.attrNames enabledServices)
       ++ [
         {
           groups."media-${toString cfg.mediaGid}" = {
@@ -486,7 +485,7 @@ in
                 !prowlarrInVpn
               ) "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}";
               extraOptions =
-                linuxserver.limits (ownerOf cfg.prowlarr)
+                prowlarrLimits
                 ++ lib.optionals prowlarrInVpn [
                   "--network=ns:${netnsPath}"
                   "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
@@ -501,17 +500,11 @@ in
 
     systemd = {
       # The containers have no root user that can change the owner.
-      tmpfiles.rules =
-        map
-          (
-            name:
-            "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${toString allServices.${name}.pgid} -"
-          )
-          (
-            lib.attrNames managers
-            ++ lib.optional cfg.prowlarr.enable "prowlarr"
-            ++ lib.optional cfg.qbittorrent.enable "qbittorrent"
-          );
+      tmpfiles.rules = map mkConfigDirRule (
+        lib.attrNames managers
+        ++ lib.optional cfg.prowlarr.enable "prowlarr"
+        ++ lib.optional cfg.qbittorrent.enable "qbittorrent"
+      );
 
       services =
         lib.optionalAttrs (mediaDirs != [ ]) {
