@@ -40,10 +40,12 @@ let
 in
 assert extraUpFlagsFailures [ ] == [ ];
 assert extraUpFlagsFailures [ "--accept-dns=false" ] == [ ];
-assert extraUpFlagsFailures [ "--advertise-exit-node" ] != [ ];
-assert extraUpFlagsFailures [ "--advertise-exit-node=true" ] != [ ];
-assert extraUpFlagsFailures [ "--advertise-routes=192.168.1.0/24" ] != [ ];
-assert extraUpFlagsFailures [ "--advertise-routes" "10.0.0.0/8" ] != [ ];
+assert lib.all (flag: extraUpFlagsFailures [ flag ] != [ ]) [
+  "--advertise-exit-node"
+  "--advertise-exit-node=true"
+  "--advertise-routes=192.168.1.0/24"
+  "--advertise-routes"
+];
 pkgs.testers.runNixOSTest {
   name = "homelab-tailscale-sidecar";
 
