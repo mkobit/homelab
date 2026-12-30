@@ -59,45 +59,47 @@ let
   ];
   librarySubdirs = lib.unique cfg.librarySubdirs;
 
-  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" ''
-    set -euo pipefail
+  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" (
+    ''
+      set -euo pipefail
 
-    realpath=${pkgs.coreutils}/bin/realpath
+      realpath=${pkgs.coreutils}/bin/realpath
 
-    # A host without playback libraries may not have created the media root yet.
-    IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
+      # A host without playback libraries may not have created the media root yet.
+      IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
 
-    for name in ${lib.escapeShellArgs librarySubdirs}; do
-      library_path="''${media_root%/}/$name"
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
-         [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
-        printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+      for name in ${lib.escapeShellArgs librarySubdirs}; do
+        library_path="''${media_root%/}/$name"
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
+           [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
+          printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+          exit 1
+        fi
+      done
+
+      for state_path in ${lib.escapeShellArgs stateDirectories}; do
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
+           [[ ! -d "$resolved" ]]; then
+          printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
+          exit 1
+        fi
+
+        if [[ "$resolved" == "$media_root" ||
+              "$resolved" == "''${media_root%/}/"* ||
+              "$media_root" == "''${resolved%/}/"* ]]; then
+          printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
+          exit 1
+        fi
+      done
+    ''
+    + lib.optionalString (cfg.keepersDir != null) ''
+      if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
+         [[ ! -d "$keepers_resolved" ]]; then
+        printf 'Jellyfin keepers directory is unavailable: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
         exit 1
       fi
-    done
-
-    for state_path in ${lib.escapeShellArgs stateDirectories}; do
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
-         [[ ! -d "$resolved" ]]; then
-        printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
-        exit 1
-      fi
-
-      if [[ "$resolved" == "$media_root" ||
-            "$resolved" == "''${media_root%/}/"* ||
-            "$media_root" == "''${resolved%/}/"* ]]; then
-        printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
-        exit 1
-      fi
-    done
-  ''
-  + lib.optionalString (cfg.keepersDir != null) ''
-    if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
-       [[ ! -d "$keepers_resolved" ]]; then
-      printf 'Jellyfin keepers directory is unavailable: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
-      exit 1
-    fi
-  '';
+    ''
+  );
 
   normalizePath =
     path:
