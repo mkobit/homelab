@@ -234,7 +234,14 @@ pkgs.testers.runNixOSTest {
         snapshots = nas.succeed("zfs list -H -t snapshot -o name")
         if not snapshots.strip():
             sanoid_log = nas.succeed("journalctl -u sanoid.service --no-pager")
-            raise AssertionError(f"sanoid created no snapshots.\n--- log ---\n{sanoid_log}")
+            sanoid_debug = nas.succeed(
+                "${pkgs.sanoid}/bin/sanoid --take-snapshots --force-update --debug --configdir /etc/sanoid 2>&1 | tail -n 80 || true"
+            )
+            after_snaps = nas.succeed("zfs list -H -t snapshot -o name")
+            raise AssertionError(
+                f"sanoid.service created no snapshots.\n--- log ---\n{sanoid_log}\n"
+                f"--- debug ---\n{sanoid_debug}\n--- after ---\n{after_snaps}"
+            )
         for dataset in ("photos", "music", "documents", "media", "keepers"):
             assert f"tank/{dataset}@autosnap_" in snapshots, (
                 f"Expected sanoid snapshot for tank/{dataset}, got:\n{snapshots}"
