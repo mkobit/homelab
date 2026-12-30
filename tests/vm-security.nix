@@ -300,5 +300,20 @@ pkgs.testers.runNixOSTest {
         counters = json.loads(vpn_peer.succeed("nft --json list table inet leak-trap"))
         leaked_packets = sum_nft_counters(counters)
         assert leaked_packets == 0, f"Expected 0 leaked WAN packets, observed {leaked_packets}"
+
+    with subtest("BR-01, BR-02: host dhcpcd denies container veth and bridge interfaces"):
+        dhcpcd_conf = nas.succeed("cat /etc/dhcpcd.conf")
+        denied = set()
+        for line in dhcpcd_conf.splitlines():
+            if line.startswith("denyinterfaces "):
+                denied.update(line.split()[1:])
+        for pattern in ("veth*", "podman*", "br-*", "podman-vpn"):
+            assert pattern in denied, f"Expected {pattern!r} in denyinterfaces, got: {sorted(denied)!r}"
+        if nas.execute("systemctl is-active --quiet dhcpcd.service")[0] == 0:
+            dhcpcd_log = nas.succeed("journalctl -u dhcpcd.service --no-pager")
+            for iface in ("veth-host", "br-podman", "podman-vpn"):
+                assert f"{iface}:" not in dhcpcd_log, (
+                    f"Expected dhcpcd to ignore {iface}, got log:\n{dhcpcd_log}"
+                )
   '';
 }
