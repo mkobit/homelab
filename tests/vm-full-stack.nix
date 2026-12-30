@@ -350,9 +350,10 @@ pkgs.testers.runNixOSTest {
           for app, (_, port) in networked_apps.items():
               published = nas.succeed(f"podman port {app} {port}/tcp").strip()
               assert published == f"127.0.0.1:{port}", f"Expected loopback binding for {app}, got {published!r}"
+          # Rootful Podman publishes loopback ports via netavark DNAT (checked above via `podman port`),
+          # so the only host TCP listener on 8096 is jellyfin-lan.socket on the configured LAN IP.
           lan_socket = nas.succeed("ss -H -ltn 'sport = :8096'").strip()
           assert f"{lan_ip}:8096" in lan_socket, f"Expected Jellyfin LAN socket on {lan_ip}:8096, got {lan_socket!r}"
-          assert "127.0.0.1:8096" in lan_socket, f"Expected Jellyfin loopback listener, got {lan_socket!r}"
 
       with subtest("No UID/GID, bridge, or VPN namespace isolation conflicts"):
           nas.succeed("getent passwd 1000 | grep -q '^media-1000:'")
