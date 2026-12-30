@@ -344,7 +344,12 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl is-active immich-server.service")
         nas.succeed("test -e /tank/photos/written-after-restart")
         lock_log = nas.succeed(f"journalctl -u restic-backups-offsite.service --after-cursor='{cursor}'")
-        assert "lock timeout" in lock_log, f"Expected lock timeout error in journal: {lock_log}"
+        assert "canceling statement due to statement timeout" in lock_log, (
+            f"Expected statement timeout error in journal: {lock_log}"
+        )
+        assert "LOCK TABLE public.assets IN ACCESS SHARE MODE" in lock_log, (
+            f"Expected lock wait on public.assets in journal: {lock_log}"
+        )
         assert nas.succeed(count_snapshots).strip() == "2", "A lock-timed-out prepare step must not make a backup"
         nas.succeed("kill $(cat /run/pg-lock.pid) 2>/dev/null || true; rm -f /run/pg-lock.pid")
         nas.wait_until_succeeds(
