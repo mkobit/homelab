@@ -36,7 +36,7 @@ let
     networking.hostId = "1234abcd";
     homelab = {
       storage = {
-        bootDevice = bootDevice;
+        inherit bootDevice;
         dataPoolMountpoint = "/tank";
       };
       firewall.lanInterfaces = [ "eth1" ];
