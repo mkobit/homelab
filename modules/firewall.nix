@@ -306,6 +306,21 @@ in
     # Containers must bind to 127.0.0.1 (never 0.0.0.0) so rootful netavark PREROUTING DNAT
     # rules cannot bypass the host INPUT chain.
     networking = {
+      # BR-01, BR-02: stop the host DHCP client from requesting leases on container
+      # veth pairs and Podman/app bridges so a compromised container cannot change
+      # host routes or DNS settings.
+      dhcpcd.denyInterfaces = lib.unique (
+        [
+          "veth*"
+          "podman*"
+          "br-*"
+        ]
+        ++ cfg.mediaBridgeInterfaces
+        ++ cfg.vpnBridgeInterfaces
+        ++ cfg.isolatedBridges
+        ++ map (bridge: bridge.interface) (cfg.httpsBridges ++ cfg.hostPortBridges)
+      );
+
       firewall = {
         enable = true;
         filterForward = true;

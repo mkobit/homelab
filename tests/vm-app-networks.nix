@@ -344,5 +344,23 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl start nftables.service")
         nas.wait_for_unit("app-path-alpha-beta.socket")
         nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
+
+    with subtest("BR-01, BR-02: host dhcpcd denies Podman veth and app bridge interfaces"):
+        dhcpcd_conf_path = nas.succeed(
+            "systemctl show -p ExecStart --value dhcpcd.service | grep -oE '/nix/store/[^ ;]+dhcpcd[.]conf'"
+        ).strip()
+        dhcpcd_conf = nas.succeed(f"cat {dhcpcd_conf_path}")
+        denied = set()
+        for line in dhcpcd_conf.splitlines():
+            if line.startswith("denyinterfaces "):
+                denied.update(line.split()[1:])
+        for pattern in ("veth*", "podman*", "br-*", "br-alpha", "br-beta", "br-gamma"):
+            assert pattern in denied, f"Expected {pattern!r} in denyinterfaces, got: {sorted(denied)!r}"
+        if nas.execute("systemctl is-active --quiet dhcpcd.service")[0] == 0:
+            dhcpcd_log = nas.succeed("journalctl -u dhcpcd.service --no-pager")
+            for iface in ("veth", "podman0", "br-alpha", "br-beta", "br-gamma"):
+                assert f"{iface}" not in dhcpcd_log, (
+                    f"Expected dhcpcd to ignore {iface}, got log:\n{dhcpcd_log}"
+                )
   '';
 }
