@@ -74,6 +74,11 @@ let
     "${cfg.stateDir}/encoded-video"
     "${cfg.uploadLocation}/upload/backups"
   ];
+
+  uiIsolated = lib.optional (!cfg.allowInternet) uiBridge.interface;
+  conditionFiles = lib.mkIf (cfg.environmentFiles != [ ]) cfg.environmentFiles;
+  localMlOnly = cfg.machineLearning.remoteUrl == null && cfg.machineLearning.enable;
+  serverAutoStart = config.virtualisation.oci-containers.containers.immich-server.autoStart;
 in
 {
   imports = [
@@ -253,8 +258,7 @@ in
     homelab = {
       firewall = {
         httpsBridges = lib.optional cfg.allowInternet uiBridge;
-        isolatedBridges =
-          [ internalBridge.interface ] ++ lib.optional (!cfg.allowInternet) uiBridge.interface;
+        isolatedBridges = [ internalBridge.interface ] ++ uiIsolated;
       };
 
       backups.prepare = {
@@ -289,16 +293,12 @@ in
         podman-immich-server = {
           bindsTo = [ "nftables.service" ];
           after = [ "nftables.service" ];
-          wantedBy =
-            lib.optional config.virtualisation.oci-containers.containers.immich-server.autoStart
-              "nftables.service";
+          wantedBy = lib.optional serverAutoStart "nftables.service";
           restartTriggers = [
             uiNetworkFile
             internalNetworkFile
           ];
-          unitConfig.ConditionPathExists = lib.mkIf (
-            cfg.environmentFiles != [ ]
-          ) cfg.environmentFiles;
+          unitConfig.ConditionPathExists = conditionFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${uiNetworkName}.json /etc/static/containers/networks/${internalNetworkName}.json"
           ];
@@ -306,9 +306,7 @@ in
 
         podman-immich-postgres = {
           restartTriggers = [ internalNetworkFile ];
-          unitConfig.ConditionPathExists = lib.mkIf (
-            cfg.environmentFiles != [ ]
-          ) cfg.environmentFiles;
+          unitConfig.ConditionPathExists = conditionFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${internalNetworkName}.json"
           ];
@@ -370,9 +368,7 @@ in
             // lib.optionalAttrs (cfg.machineLearning.remoteUrl != null) {
               IMMICH_MACHINE_LEARNING_URL = cfg.machineLearning.remoteUrl;
             }
-            // lib.optionalAttrs (
-              cfg.machineLearning.remoteUrl == null && cfg.machineLearning.enable
-            ) {
+            // lib.optionalAttrs localMlOnly {
               IMMICH_MACHINE_LEARNING_URL = "http://immich-machine-learning:3003";
             }
             // lib.optionalAttrs cfg.vaapi.enable {
