@@ -81,11 +81,11 @@ let
   dmsOf = m: (evalNas m).homelab.alerting.dms;
   evalFails = m: !(builtins.tryEval (builtins.deepSeq (dmsOf m) true)).success;
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
-  hasAppOrSidecar =
-    lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name);
+  hasAppOrSidecar = lib.any (
+    name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name
+  );
   watchedBy = config: config.homelab.alerting.watchedUnits;
-  watches =
-    config: name: config.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ];
+  watches = config: name: config.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ];
 in
 # Disabled alerting leaves no trace in the units, ZED, or smartd.
 assert
