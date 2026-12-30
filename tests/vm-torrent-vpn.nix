@@ -80,14 +80,21 @@ pkgs.testers.runNixOSTest {
           # Prevent offline VM boot from attempting OCI image pulls from lscr.io.
           services = {
             podman-qbittorrent = {
-              wantedBy = lib.mkForce [ ];
+              wantedBy = lib.mkForce [ "wg-netns.service" ];
               # Record when the real unit dependencies allow startup, then skip the OCI pull.
               serviceConfig.ExecCondition = pkgs.writeShellScript "check-qbittorrent-startup" ''
                 touch /run/qbittorrent-startup-allowed
                 exit 1
               '';
             };
-            podman-prowlarr.wantedBy = lib.mkForce [ ];
+            podman-prowlarr = {
+              wantedBy = lib.mkForce [ "wg-netns.service" ];
+              # Record when the real unit dependencies allow startup, then skip the OCI pull.
+              serviceConfig.ExecCondition = pkgs.writeShellScript "check-prowlarr-startup" ''
+                touch /run/prowlarr-startup-allowed
+                exit 1
+              '';
+            };
             podman-radarr.wantedBy = lib.mkForce [ ];
             podman-sonarr.wantedBy = lib.mkForce [ ];
             podman-lidarr.wantedBy = lib.mkForce [ ];
@@ -251,11 +258,19 @@ pkgs.testers.runNixOSTest {
         "chmod 600 /run/wg-vpn.conf"
     )
 
-    with subtest("Torrent startup waits for a reachable WireGuard peer"):
+    with subtest("Torrent startup waits for a reachable WireGuard peer and recovers via retry"):
         nas.fail("systemctl start podman-qbittorrent.service")
         nas.fail("test -e /run/qbittorrent-startup-allowed")
+        nas.fail("test -e /run/prowlarr-startup-allowed")
         nas.fail("ip -n vpn link show dev wg0")
         nas.fail("systemctl is-active --quiet qbt-control-proxy.socket")
+        assert nas.succeed("systemctl show -p Restart --value wg-netns.service").strip() == "on-failure"
+        assert nas.succeed("systemctl show -p StartLimitBurst --value wg-netns.service").strip() == "4"
+        assert nas.succeed("systemctl show -p RestartPreventExitStatus --value wg-netns.service").strip() == "78"
+        nas.wait_until_succeeds(
+            "test \"$(systemctl show -p NRestarts --value wg-netns.service)\" -ge 1",
+            timeout=30,
+        )
         nas.succeed(f"curl --fail --max-time 5 http://{peer_wan_ip}:8081/ip")
 
         vpn_peer.succeed(
@@ -265,9 +280,11 @@ pkgs.testers.runNixOSTest {
             "ip addr add 10.200.0.1/24 dev wg0\n"
             "ip link set wg0 up"
         )
-        nas.succeed("systemctl start podman-qbittorrent.service")
-        nas.wait_for_unit("wg-netns.service")
-        nas.succeed("test -e /run/qbittorrent-startup-allowed")
+        # Do not start podman-qbittorrent manually; the bounded retry brings up wg-netns and dependents.
+        nas.wait_for_unit("wg-netns.service", timeout=90)
+        nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
+        nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
+        nas.wait_for_unit("qbt-control-proxy.socket")
 
     with subtest("torrentStack systemd unit wiring"):
         for unit, memory in [("podman-qbittorrent.service", "2g"), ("podman-prowlarr.service", "1g")]:
@@ -436,7 +453,29 @@ pkgs.testers.runNixOSTest {
         )
 
     with subtest("The control listeners return with the VPN"):
+        # Earlier subtests already triggered 3+ starts inside the 5-minute StartLimitBurst window.
+        nas.succeed("systemctl reset-failed wg-netns.service || true")
         nas.succeed("systemctl start wg-netns.service")
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
+
+    with subtest("qBittorrent and Prowlarr recover after a failed VPN restart"):
+        nas.succeed("rm -f /run/qbittorrent-startup-allowed /run/prowlarr-startup-allowed")
+        vpn_peer.succeed("ip link del wg0")
+        nas.fail("systemctl restart wg-netns.service")
+        nas.fail("test -e /run/qbittorrent-startup-allowed")
+        nas.fail("test -e /run/prowlarr-startup-allowed")
+        vpn_peer.succeed(
+            "ip link add wg0 type wireguard\n"
+            "wg setconf wg0 /run/wg-peer.conf\n"
+            "ip addr add 10.200.0.1/24 dev wg0\n"
+            "ip link set wg0 up"
+        )
+        nas.succeed("systemctl reset-failed wg-netns.service || true")
+        nas.succeed("systemctl start wg-netns.service")
+        nas.wait_for_unit("wg-netns.service")
+        nas.wait_for_unit("qbt-control-proxy.socket")
+        nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
+        nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
         nas.succeed(connect("10.89.103.1", 8080, radarr))
 
     with subtest("The control listeners are closed while the firewall is not loaded"):

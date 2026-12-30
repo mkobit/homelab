@@ -435,6 +435,7 @@ in
               "wg-netns.service"
               "torrent-stack-media-dirs.service"
             ];
+            wantedBy = [ "wg-netns.service" ];
           };
         }
         // lib.optionalAttrs prowlarrInVpn {
@@ -442,6 +443,7 @@ in
             bindsTo = [ "wg-netns.service" ];
             requires = [ "wg-netns.service" ];
             after = [ "wg-netns.service" ];
+            wantedBy = [ "wg-netns.service" ];
           };
         }
         // lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {

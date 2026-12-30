@@ -57,12 +57,13 @@ let
     EOF
   '';
 
-  wgUpScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-up" ''
+  wgStartScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-start" ''
     set -euo pipefail
 
+    # Exit 78 (EX_CONFIG) so systemd does not retry a missing configuration file.
     if [ ! -r "${cfg.configFile}" ]; then
       echo "WireGuard configuration file is not readable: ${cfg.configFile}" >&2
-      exit 1
+      exit 78
     fi
 
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link del "${cfg.interfaceName}" 2>/dev/null || true
@@ -76,10 +77,7 @@ let
     '') cfg.addresses}
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link set "${cfg.interfaceName}" up
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route replace default dev "${cfg.interfaceName}"
-  '';
 
-  wgVerifyScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-verify" ''
-    set -euo pipefail
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link show dev "${cfg.interfaceName}" | grep -q 'UP'
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route show default dev "${cfg.interfaceName}" | grep -q '^default'
 
@@ -92,7 +90,7 @@ let
       if ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" \
         ${pkgs.wireguard-tools}/bin/wg show "${cfg.interfaceName}" latest-handshakes \
         | ${pkgs.gawk}/bin/awk '$2 > 0 { ready = 1 } END { exit !ready }'; then
-        exit 0
+        exec ${config.systemd.package}/bin/systemd-notify --ready
       fi
       sleep 1
     done
@@ -213,12 +211,21 @@ in
           "network.target"
         ];
         wantedBy = lib.mkIf cfg.autoStart [ "multi-user.target" ];
+        unitConfig = {
+          # Bounded retry: at most 4 attempts in 5 minutes (1 initial + 3 retries).
+          StartLimitIntervalSec = "5min";
+          StartLimitBurst = 4;
+        };
         serviceConfig = {
-          Type = "oneshot";
+          Type = "notify";
           RemainAfterExit = true;
-          ExecStart = wgUpScript;
-          ExecStartPost = wgVerifyScript;
+          NotifyAccess = "main";
+          ExecStart = wgStartScript;
           ExecStopPost = "-${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName}";
+          Restart = "on-failure";
+          RestartSec = "15s";
+          # Do not retry missing or unreadable configuration files (EX_CONFIG).
+          RestartPreventExitStatus = [ 78 ];
         };
       };
     }
@@ -249,6 +256,7 @@ in
       bindsTo = [ "wg-netns.service" ];
       requires = [ "wg-netns.service" ];
       after = [ "wg-netns.service" ];
+      wantedBy = [ "wg-netns.service" ];
       serviceConfig = {
         NetworkNamespacePath = netnsPath;
         BindReadOnlyPaths = [ "${resolvConfPath}:/etc/resolv.conf" ];
