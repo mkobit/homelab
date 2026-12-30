@@ -57,7 +57,7 @@ Assert that `"homelab-alert@"` is not in `watchedUnits` to prevent recursive ale
 
 The module adds these `watchedUnits` when their modules are active, so missing services never create phantom stub units. Units that a host adds do not replace them:
 - `config.homelab.backups.enable or false` adds `"restic-backups-${config.homelab.backups.backupName}"`.
-- `config.services.sanoid.enable or false` adds `"sanoid"`. `sanoid` ends with status 0 when a snapshot fails, so this does not find a missing snapshot.
+- `config.services.sanoid.enable or false` adds `"sanoid"` and `"sanoid-snapshot-check"`. `sanoid` ends with status 0 when a snapshot fails, so `sanoid-snapshot-check.service` runs `sanoid --monitor-snapshots --configdir /etc/sanoid` on an hourly timer (`Persistent = true`) and exits non-zero when a snapshot is missing or stale (`BR-04`).
 - `config.services.smartd.enable` adds `"smartd"`, and `config.boot.zfs.enabled` adds `"zfs-zed"`, because they send the disk and pool alerts.
 - `config.services.tailscale.enable or false` adds `"tailscale-key-expiry-check"`.
 - Each pool in `config.boot.zfs.extraPools` adds `"zfs-import-<pool>"`, and `"zfs-mount"`, because without them the data pool is not available after a start.
