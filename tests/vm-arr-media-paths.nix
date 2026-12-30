@@ -116,6 +116,54 @@ pkgs.testers.runNixOSTest {
   nodes = {
     nas = mediaNode true;
     nas_writable = mediaNode false;
+    nas_pool =
+      { lib, ... }:
+      {
+        imports = [
+          firewallModule
+          vpnNetnsModule
+          torrentStackModule
+          tailscaleSidecarModule
+        ];
+
+        options.homelab.storage.dataPoolMountpoint = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+        };
+
+        config = {
+          homelab = {
+            storage.dataPoolMountpoint = "/tank";
+            vpnNetns = {
+              enable = true;
+              autoStart = false;
+              configFile = "/run/fixture-wg.conf";
+              addresses = [ "10.200.0.2/24" ];
+            };
+            torrentStack = {
+              enable = true;
+              leakCheck.enable = false;
+            };
+          };
+
+          virtualisation.oci-containers.containers =
+            let
+              services = [
+                "radarr"
+                "sonarr"
+                "lidarr"
+                "qbittorrent"
+                "prowlarr"
+              ];
+            in
+            lib.genAttrs services (_: {
+              autoStart = false;
+              image = lib.mkForce "localhost/arr-media-path-fixture:test";
+              imageFile = fixtureImage;
+              pull = "never";
+            });
+        };
+      };
   };
 
   testScript =
@@ -123,10 +171,26 @@ pkgs.testers.runNixOSTest {
     let
       inherit (nodes.nas.virtualisation.oci-containers) containers;
       inherit (containers) prowlarr qbittorrent;
+      poolServices = nodes.nas_pool.systemd.services;
+      prowlarrRequires = poolServices.podman-prowlarr.requires or [ ];
       pathSockets = pkgs.lib.filter (pkgs.lib.hasPrefix "app-path-") (
         builtins.attrNames nodes.nas.systemd.sockets
       );
     in
+    # Only apps that mount media folders depend on torrent-stack-media-dirs.service.
+    assert pkgs.lib.all
+      (
+        name:
+        builtins.elem "torrent-stack-media-dirs.service" poolServices."podman-${name}".requires
+        && builtins.elem "torrent-stack-media-dirs.service" poolServices."podman-${name}".after
+      )
+      [
+        "qbittorrent"
+        "radarr"
+        "sonarr"
+        "lidarr"
+      ];
+    assert !(builtins.elem "torrent-stack-media-dirs.service" prowlarrRequires);
     # The full list of paths between apps (ADR 0016).
     assert
       pathSockets == [
@@ -288,5 +352,28 @@ pkgs.testers.runNixOSTest {
               "'echo writable > /data/downloads/default-mode'"
           )
           nas_writable.succeed("grep -qx writable /var/lib/media/downloads/default-mode")
+
+      with subtest("media folders are not created when the data pool is unmounted"):
+          nas_pool.wait_for_unit("multi-user.target")
+          nas_pool.succeed("systemctl is-failed torrent-stack-media-dirs.service")
+          nas_pool.fail("systemctl start podman-radarr")
+          nas_pool.succeed("test ! -e /tank/media")
+
+          # Mounting only the pool root without the media dataset still blocks creation.
+          nas_pool.succeed("mkdir -p /tank && mount -t tmpfs tmpfs /tank")
+          nas_pool.fail("systemctl start torrent-stack-media-dirs.service")
+          nas_pool.succeed("test ! -e /tank/media")
+
+          # Once both the pool root and media dataset are mounted, create missing folders.
+          nas_pool.succeed("mkdir -p /tank/media && mount -t tmpfs tmpfs /tank/media")
+          nas_pool.succeed("systemctl start torrent-stack-media-dirs.service")
+          for subdir in ("downloads", "movies", "tv", "music"):
+              nas_pool.succeed(f"test -d /tank/media/{subdir}")
+              nas_pool.succeed(f"stat -c '%a %u:%g' /tank/media/{subdir} | grep -qx '750 1000:1000'")
+
+          # Existing directories keep their ownership and mode.
+          nas_pool.succeed("chmod 0770 /tank/media/movies && chown 2001:2002 /tank/media/movies")
+          nas_pool.succeed("systemctl restart torrent-stack-media-dirs.service")
+          nas_pool.succeed("stat -c '%a %u:%g' /tank/media/movies | grep -qx '770 2001:2002'")
     '';
 }
