@@ -47,7 +47,7 @@ let
     import urllib.parse
 
     app, port = sys.argv[1], int(sys.argv[2])
-    state = pathlib.Path("/config/user.json")
+    state = pathlib.Path("/data/user.json" if app == "navidrome" else "/config/user.json")
     arr_api = {"radarr": "v3", "sonarr": "v3", "lidarr": "v1", "prowlarr": "v1"}
 
 
