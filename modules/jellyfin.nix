@@ -90,6 +90,13 @@ let
         exit 1
       fi
     done
+  ''
+  + lib.optionalString (cfg.keepersDir != null) ''
+    if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
+       [[ ! -d "$keepers_resolved" ]]; then
+      printf 'Jellyfin keepers directory is unavailable: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+      exit 1
+    fi
   '';
 
   normalizePath =
@@ -222,6 +229,15 @@ in
       '';
     };
 
+    keepersDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Optional host directory holding hard-to-replace keeper media
+        (tank/keepers, ADR 0004). Mounted read-only at /data/keepers when set.
+      '';
+    };
+
     librarySubdirs = lib.mkOption {
       type = lib.types.listOf (
         lib.types.addCheck (lib.types.strMatching "[^/,:[:cntrl:]]+") (
@@ -348,6 +364,15 @@ in
         message = "Jellyfin configDir and cacheDir must be separate from dataRoot.";
       }
       {
+        assertion =
+          cfg.keepersDir == null
+          || (
+            !(pathsOverlap cfg.keepersDir cfg.dataRoot)
+            && lib.all (directory: !(pathsOverlap directory cfg.keepersDir)) stateDirectories
+          );
+        message = "Jellyfin keepersDir must be separate from dataRoot, configDir, and cacheDir.";
+      }
+      {
         assertion = !cfg.vaapi.enable || !cfg.vaapi.enableAv1Decode;
         message = "homelab.jellyfin.vaapi.enableAv1Decode must be false when VA-API is enabled on AMD Vega iGPUs.";
       }
@@ -412,7 +437,8 @@ in
             "${cfg.configDir}:/config"
             "${cfg.cacheDir}:/cache"
           ]
-          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs;
+          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs
+          ++ lib.optional (cfg.keepersDir != null) "${cfg.keepersDir}:/data/keepers:ro";
           environment = {
             TZ = cfg.timezone;
           }
