@@ -50,6 +50,10 @@ in
     };
   };
 
+  # NixOS defines sanoid.service as Type=simple, so systemctl start returns before snapshots exist.
+  # Use oneshot while keeping DynamicUser=true and zfs allow delegation intact (BR-04).
+  systemd.services.sanoid.serviceConfig.Type = "oneshot";
+
   # The datasets have no fileSystems entries, so NixOS imports the pool only if it is in this list.
   # An operator creates the pool and then sets the mount point (docs/hardware-worksheet.md).
   boot.zfs.extraPools = lib.mkIf (cfg.dataPoolMountpoint != null) [ poolName ];
