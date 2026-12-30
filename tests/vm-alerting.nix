@@ -63,9 +63,7 @@ let
     # An operator creates the pool by hand, so there are no dataPoolDevices.
     homelab.storage.dataPoolMountpoint = "/tank";
   };
-  withNavidrome = evalNas {
-    homelab.navidrome.enable = true;
-  };
+  withNavidrome = evalNas { homelab.navidrome.enable = true; };
   withNavidromeNoSidecar = evalNas {
     homelab.navidrome = {
       enable = true;
@@ -83,6 +81,11 @@ let
   dmsOf = m: (evalNas m).homelab.alerting.dms;
   evalFails = m: !(builtins.tryEval (builtins.deepSeq (dmsOf m) true)).success;
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
+  hasAppOrSidecar =
+    lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name);
+  watchedBy = config: config.homelab.alerting.watchedUnits;
+  watches =
+    config: name: config.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ];
 in
 # Disabled alerting leaves no trace in the units, ZED, or smartd.
 assert
@@ -115,14 +118,8 @@ assert lib.all (name: withPool.systemd.services.${name}.onFailure == [ "homelab-
   ];
 assert withPool.systemd.services.zfs-import-tank.script != "";
 # Disabled apps and sidecars add no watched units.
-assert
-  !(lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name)
-    withPool.homelab.alerting.watchedUnits
-  );
-assert
-  !(lib.any (name: lib.hasPrefix "tailscale-sidecar-" name) (
-    lib.attrNames withPool.systemd.services
-  ));
+assert !(hasAppOrSidecar (watchedBy withPool));
+assert !(lib.any (lib.hasPrefix "tailscale-sidecar-") (lib.attrNames withPool.systemd.services));
 assert
   !(lib.any (name: withPool.systemd.services ? "podman-${name}") [
     "navidrome"
@@ -135,38 +132,23 @@ assert
     "lidarr"
   ]);
 # Enabled apps and their Tailscale sidecars are watched for failures.
-assert
-  lib.all (name: withNavidrome.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ])
-    [
-      "podman-navidrome"
-      "tailscale-sidecar-navidrome"
-      "tailscale-sidecar-navidrome-serve"
-      "tailscale-sidecar-navidrome-key-expiry-check"
-    ];
-assert
-  withNavidromeNoSidecar.systemd.services.podman-navidrome.onFailure == [ "homelab-alert@%n.service" ];
-assert
-  !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome")
-    withNavidromeNoSidecar.homelab.alerting.watchedUnits
-  );
+assert lib.all (watches withNavidrome) [
+  "podman-navidrome"
+  "tailscale-sidecar-navidrome"
+  "tailscale-sidecar-navidrome-serve"
+  "tailscale-sidecar-navidrome-key-expiry-check"
+];
+assert watches withNavidromeNoSidecar "podman-navidrome";
+assert !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (watchedBy withNavidromeNoSidecar));
 assert
   !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (
     lib.attrNames withNavidromeNoSidecar.systemd.services
   ));
-assert
-  lib.all
-    (
-      name:
-      withSidecarNoKeyExpiry.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ]
-    )
-    [
-      "tailscale-sidecar-custom"
-      "tailscale-sidecar-custom-serve"
-    ];
-assert
-  !(lib.elem "tailscale-sidecar-custom-key-expiry-check"
-    withSidecarNoKeyExpiry.homelab.alerting.watchedUnits
-  );
+assert lib.all (watches withSidecarNoKeyExpiry) [
+  "tailscale-sidecar-custom"
+  "tailscale-sidecar-custom-serve"
+];
+assert !(lib.elem "tailscale-sidecar-custom-key-expiry-check" (watchedBy withSidecarNoKeyExpiry));
 assert !(withSidecarNoKeyExpiry.systemd.services ? tailscale-sidecar-custom-key-expiry-check);
 
 pkgs.testers.runNixOSTest {
