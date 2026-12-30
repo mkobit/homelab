@@ -119,6 +119,46 @@ let
     lib.optionalAttrs cfg.qbittorrent.enable { qbt = cfg.qbittorrent.port; }
     // lib.optionalAttrs prowlarrInVpn { prowlarr = cfg.prowlarr.port; };
 
+  dataPoolMountpoint = config.homelab.storage.dataPoolMountpoint or null;
+  dataRootNorm = lib.removeSuffix "/" cfg.dataRoot;
+  requiredMountpoints =
+    if dataPoolMountpoint == null then
+      [ ]
+    else
+      let
+        poolRoot = lib.removeSuffix "/" dataPoolMountpoint;
+      in
+      lib.optionals (dataRootNorm == poolRoot || lib.hasPrefix "${poolRoot}/" dataRootNorm) (
+        [ poolRoot ] ++ lib.optional (dataRootNorm == "${poolRoot}/media") dataRootNorm
+      );
+
+  mediaSubdirs =
+    lib.optional (cfg.qbittorrent.enable || managers != { }) "downloads"
+    ++ lib.optional cfg.radarr.enable "movies"
+    ++ lib.optional cfg.sonarr.enable "tv"
+    ++ lib.optional cfg.lidarr.enable "music";
+  mediaDirs = map (subdir: "${dataRootNorm}/${subdir}") mediaSubdirs;
+
+  mediaDirsScript = pkgs.writeShellApplication {
+    name = "torrent-stack-media-dirs";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.util-linux
+    ];
+    text =
+      lib.concatMapStrings (mp: ''
+        if ! mountpoint -q -- ${lib.escapeShellArg mp}; then
+          echo "ERROR: ${mp} is not mounted. Refusing to create torrent stack media folders." >&2
+          exit 1
+        fi
+      '') requiredMountpoints
+      + lib.concatMapStrings (dir: ''
+        if [ ! -e ${lib.escapeShellArg dir} ]; then
+          install -d -m 0750 -o ${lib.escapeShellArg (toString cfg.puid)} -g ${lib.escapeShellArg (toString cfg.pgid)} -- ${lib.escapeShellArg dir}
+        fi
+      '') mediaDirs;
+  };
+
   numbers = {
     radarr = 103;
     sonarr = 104;
@@ -362,11 +402,39 @@ in
           );
 
       services =
-        lib.optionalAttrs cfg.qbittorrent.enable {
+        lib.optionalAttrs (mediaDirs != [ ]) {
+          torrent-stack-media-dirs = {
+            description = "Create torrent stack media folders on the mounted data root";
+            wantedBy = [ "multi-user.target" ];
+            after = [
+              "local-fs.target"
+              "zfs-mount.service"
+            ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = lib.getExe mediaDirsScript;
+            };
+          };
+        }
+        // lib.mapAttrs' (
+          name: _:
+          lib.nameValuePair "podman-${name}" {
+            requires = [ "torrent-stack-media-dirs.service" ];
+            after = [ "torrent-stack-media-dirs.service" ];
+          }
+        ) managers
+        // lib.optionalAttrs cfg.qbittorrent.enable {
           podman-qbittorrent = {
             bindsTo = [ "wg-netns.service" ];
-            requires = [ "wg-netns.service" ];
-            after = [ "wg-netns.service" ];
+            requires = [
+              "wg-netns.service"
+              "torrent-stack-media-dirs.service"
+            ];
+            after = [
+              "wg-netns.service"
+              "torrent-stack-media-dirs.service"
+            ];
           };
         }
         // lib.optionalAttrs prowlarrInVpn {
