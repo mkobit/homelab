@@ -216,7 +216,7 @@ pkgs.testers.runNixOSTest {
             zfs_allow = nas.succeed("zfs allow tank/photos")
             sanoid_users = nas.succeed("getent passwd sanoid || echo no-sanoid-user")
             sanoid_manual = nas.succeed(
-                "sanoid --take-snapshots --verbose --configdir /etc/sanoid 2>&1 || true"
+                "${pkgs.sanoid}/bin/sanoid --take-snapshots --debug --configdir /etc/sanoid 2>&1 || true"
             )
             raise AssertionError(
                 f"sanoid created no snapshots.\n--- log ---\n{sanoid_log}\n"
