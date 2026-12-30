@@ -61,6 +61,13 @@
   # Do not configure Intel QuickSync; disable AV1 hardware decode on Vega iGPUs.
   hardware.graphics.enable = true;
 
+  # Explicit OpenSSH hardening (BR-01). Does not enable sshd on its own.
+  services.openssh.settings = {
+    PermitRootLogin = "no";
+    PasswordAuthentication = false;
+    KbdInteractiveAuthentication = false;
+  };
+
   # Safe to set to "26.05" only before the first bare-metal install; never change after installation.
   system.stateVersion = "26.05";
 }

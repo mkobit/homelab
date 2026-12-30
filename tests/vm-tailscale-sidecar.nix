@@ -6,6 +6,44 @@
   tailscaleSidecarModule ? ../modules/tailscale-sidecar.nix,
 }:
 
+let
+  inherit (pkgs) lib;
+
+  modules = [
+    firewallModule
+    tailscaleModule
+    tailscaleSidecarModule
+  ];
+
+  extraUpFlagsFailures =
+    extraUpFlags:
+    let
+      evaluated = import (pkgs.path + "/nixos/lib/eval-config.nix") {
+        inherit (pkgs.stdenv.hostPlatform) system;
+        modules = modules ++ [
+          {
+            homelab.tailscaleSidecars.app = {
+              enable = true;
+              upstreamPort = 8080;
+              tags = [ "tag:admin-apps" ];
+              inherit extraUpFlags;
+            };
+          }
+        ];
+      };
+    in
+    map (failed: failed.message) (
+      lib.filter (
+        item: !item.assertion && lib.hasInfix "extraUpFlags" item.message
+      ) evaluated.config.assertions
+    );
+in
+assert extraUpFlagsFailures [ ] == [ ];
+assert extraUpFlagsFailures [ "--accept-dns=false" ] == [ ];
+assert extraUpFlagsFailures [ "--advertise-exit-node" ] != [ ];
+assert extraUpFlagsFailures [ "--advertise-exit-node=true" ] != [ ];
+assert extraUpFlagsFailures [ "--advertise-routes=192.168.1.0/24" ] != [ ];
+assert extraUpFlagsFailures [ "--advertise-routes" "10.0.0.0/8" ] != [ ];
 pkgs.testers.runNixOSTest {
   name = "homelab-tailscale-sidecar";
 
@@ -74,6 +112,12 @@ pkgs.testers.runNixOSTest {
         nas.succeed(f"systemctl is-enabled tailscale-sidecar-{svc}.service")
         nas.succeed(f"systemctl is-enabled tailscale-sidecar-{svc}-key-expiry-check.timer")
         nas.succeed(f"test -S /run/tailscale-sidecar-{svc}/tailscaled.sock")
+        nas.succeed(f"stat -c '%a' /var/lib/tailscale-sidecar-{svc} | grep -qx '700'")
+        nas.succeed(f"stat -c '%a' /run/tailscale-sidecar-{svc} | grep -qx '700'")
+        nas.succeed(f"systemctl show -p NoNewPrivileges --value tailscale-sidecar-{svc}-serve.service | grep -qx 'yes'")
+        nas.succeed(f"systemctl show -p PrivateTmp --value tailscale-sidecar-{svc}-serve.service | grep -qx 'yes'")
+        nas.succeed(f"systemctl show -p ProtectHome --value tailscale-sidecar-{svc}-serve.service | grep -qx 'yes'")
+        nas.succeed(f"systemctl show -p ProtectSystem --value tailscale-sidecar-{svc}-serve.service | grep -qx 'strict'")
 
     # Per-service enable toggle: disabled sidecars must not register units.
     nas.fail("systemctl list-unit-files | grep -q tailscale-sidecar-disabled-app")
