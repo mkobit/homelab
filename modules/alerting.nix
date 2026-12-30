@@ -246,7 +246,11 @@ in
   config = lib.mkIf cfg.enable {
     homelab.alerting.watchedUnits =
       lib.optional backupsEnabled backupUnit
-      ++ lib.optional config.services.sanoid.enable "sanoid"
+      ++ lib.optionals config.services.sanoid.enable [
+        "sanoid"
+        # sanoid 2.3.0 exits 0 when a snapshot fails, so monitor snapshot freshness separately.
+        "sanoid-snapshot-check"
+      ]
       # These services send the disk and pool alerts, so their own failure must not be silent.
       ++ lib.optional config.services.smartd.enable "smartd"
       ++ lib.optional config.boot.zfs.enabled "zfs-zed"
@@ -288,6 +292,23 @@ in
       (lib.genAttrs watchedUnits (_: {
         onFailure = [ "homelab-alert@%n.service" ];
       }))
+
+      (lib.mkIf config.services.sanoid.enable {
+        sanoid-snapshot-check = {
+          description = "Check that ZFS snapshots are up to date";
+          wants = [ "zfs-mount.service" ];
+          after = [ "zfs-mount.service" ];
+          path = lib.optional config.boot.zfs.enabled config.boot.zfs.package;
+          serviceConfig = {
+            Type = "oneshot";
+            # sanoid exits 1 (warning) or 2 (critical) when a snapshot is missing or stale.
+            ExecStart = "${config.services.sanoid.package}/bin/sanoid --monitor-snapshots --configdir /etc/sanoid";
+            NoNewPrivileges = "yes";
+            PrivateTmp = "yes";
+            ProtectHome = "yes";
+          };
+        };
+      })
 
       (lib.mkIf backupsEnabled {
         ${backupUnit} = {
@@ -345,6 +366,17 @@ in
         };
       }
     ];
+
+    systemd.timers = lib.mkIf config.services.sanoid.enable {
+      sanoid-snapshot-check = {
+        description = "Check ZFS snapshot freshness periodically";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "hourly";
+          Persistent = true;
+        };
+      };
+    };
 
     services.zfs.zed = {
       enableMail = false;

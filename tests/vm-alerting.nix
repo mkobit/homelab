@@ -72,6 +72,7 @@ assert
   !(lib.any (name: lib.hasPrefix "homelab-alert" name || lib.hasPrefix "homelab-dms" name) (
     lib.attrNames disabled.systemd.services
   ));
+assert !(disabled.systemd.services ? sanoid-snapshot-check);
 assert lib.all (s: s.onFailure == [ ] && s.onSuccess == [ ]) (
   lib.attrValues disabled.systemd.services
 );
@@ -91,6 +92,7 @@ assert rejects "homelab-alert@" recursive;
 # NixOS imports and mounts the data pool at boot, and a failure sends an alert.
 assert lib.all (name: withPool.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ])
   [
+    "sanoid-snapshot-check"
     "zfs-import-tank"
     "zfs-mount"
   ];
@@ -148,6 +150,7 @@ pkgs.testers.runNixOSTest {
           [
             "restic-backups-offsite"
             "sanoid"
+            "sanoid-snapshot-check"
             "tailscale-key-expiry-check"
             "zfs-scrub"
           ]
@@ -299,6 +302,12 @@ pkgs.testers.runNixOSTest {
         )
         alert = wait_for_request("/dev/sdx")
         assert "failure: Health" in alert["body"] and "WX-123" not in alert["body"], alert
+
+    with subtest("A missing ZFS snapshot fails sanoid-snapshot-check and sends an alert"):
+        exec_start = nas.succeed("systemctl show -p ExecStart --value sanoid-snapshot-check.service")
+        assert "--monitor-snapshots" in exec_start, exec_start
+        nas.fail("systemctl start sanoid-snapshot-check.service")
+        wait_for_request("sanoid-snapshot-check.service")
 
     with subtest("A failed disk monitor sends an alert"):
         # The VM has no SMART disk, so smartd fails.
