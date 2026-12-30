@@ -121,4 +121,5 @@ jobs:
             .#checks.x86_64-linux.vm-arr-media-paths \
             .#checks.x86_64-linux.vm-torrent-vpn \
             .#checks.x86_64-linux.vm-deploy-rollback \
+            .#checks.x86_64-linux.vm-full-stack \
             --print-build-logs
