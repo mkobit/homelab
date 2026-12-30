@@ -213,11 +213,15 @@ pkgs.testers.runNixOSTest {
         snapshots = nas.succeed("zfs list -H -t snapshot -o name")
         if not snapshots.strip():
             sanoid_log = nas.succeed("journalctl -u sanoid.service --no-pager")
-            sanoid_unit = nas.succeed("systemctl cat sanoid.service")
-            sanoid_conf = nas.succeed("cat /etc/sanoid/sanoid.conf")
+            zfs_allow = nas.succeed("zfs allow tank/photos")
+            sanoid_users = nas.succeed("getent passwd sanoid || echo no-sanoid-user")
+            sanoid_manual = nas.succeed(
+                "sanoid --take-snapshots --verbose --configdir /etc/sanoid 2>&1 || true"
+            )
             raise AssertionError(
                 f"sanoid created no snapshots.\n--- log ---\n{sanoid_log}\n"
-                f"--- unit ---\n{sanoid_unit}\n--- conf ---\n{sanoid_conf}"
+                f"--- allow ---\n{zfs_allow}\n--- user ---\n{sanoid_users}\n"
+                f"--- manual ---\n{sanoid_manual}"
             )
         for dataset in ("photos", "music", "documents", "media", "keepers"):
             assert f"tank/{dataset}@autosnap_" in snapshots, (
