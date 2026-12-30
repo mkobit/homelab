@@ -429,7 +429,7 @@ in
     };
 
     users = lib.mkMerge (
-      map (name: linuxserver.account (ownerOf enabledServices.${name})) (lib.attrNames enabledServices)
+      lib.mapAttrsToList (_: svc: linuxserver.account (ownerOf svc)) enabledServices
       ++ [
         {
           groups."media-${toString cfg.mediaGid}" = {
