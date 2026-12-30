@@ -16,8 +16,7 @@ let
   secretFiles = [
     cfg.ntfy.urlFile
   ]
-  ++ lib.optional (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile
-  ++ lib.optional backupsEnabled cfg.dms.backupUrlFile;
+  ++ lib.optional (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile;
 
   # Usage: send URL_FILE TOKEN_FILE [CURL_ARG...]. TOKEN_FILE can be empty.
   # curl reads the secrets from stdin, and each secret must match a strict pattern, so it cannot
@@ -133,14 +132,25 @@ let
     '';
   };
 
-  pingBackupDms = pkgs.writeShellApplication {
-    name = "homelab-dms-ping";
+  scheduleBackupDms = pkgs.writeShellApplication {
+    name = "homelab-dms-schedule";
     runtimeInputs = [
       pkgs.coreutils
       pkgs.curl
     ];
     text = sendFunction + ''
-      send ${lib.escapeShellArg cfg.dms.backupUrlFile} ""
+      host="$(uname -n)"
+      delay="${toString cfg.dms.delayHours}h"
+      body="$(printf 'Host: %s\nSource: backup-dms\nNo good backup completed within %s.\nLast good backup: %s\nPriority: high' \
+        "$host" "$delay" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+      send ${lib.escapeShellArg cfg.ntfy.urlFile} ${
+        lib.escapeShellArg (lib.optionalString (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile)
+      } \
+        --header "Title: $host: Missing backup" \
+        --header "Priority: high" \
+        --header "Delay: $delay" \
+        --header "X-Sequence-ID: ${cfg.dms.sequenceId}" \
+        --data-raw "$body"
     '';
   };
 
@@ -198,10 +208,20 @@ in
       };
     };
 
-    dms.backupUrlFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/run/secrets/alerting-dms-backup-url";
-      description = "File that contains the Healthchecks.io ping URL for the daily backup.";
+    dms = {
+      enable = lib.mkEnableOption "scheduled ntfy missing-backup alert (ADR 0007)";
+
+      delayHours = lib.mkOption {
+        type = lib.types.ints.between 1 72;
+        default = 36;
+        description = "Delay in hours before the scheduled missing-backup alert fires. ntfy limits scheduled delivery to 3 days (72 hours).";
+      };
+
+      sequenceId = lib.mkOption {
+        type = lib.types.strMatching "^[A-Za-z0-9._-]+$";
+        default = "backup-missing";
+        description = "Fixed ntfy X-Sequence-ID used so each good backup replaces the previous scheduled alert.";
+      };
     };
 
     watchedUnits = lib.mkOption {
@@ -271,19 +291,21 @@ in
 
       (lib.mkIf backupsEnabled {
         ${backupUnit} = {
-          onSuccess = [ "homelab-dms-backup.service" ];
+          onSuccess = lib.mkIf cfg.dms.enable [ "homelab-dms-backup.service" ];
           # Fail a backup that hangs. A large first upload can need a higher value.
           serviceConfig.TimeoutStartSec = lib.mkDefault "6h";
         };
+      })
 
+      (lib.mkIf (backupsEnabled && cfg.dms.enable) {
         homelab-dms-backup = {
-          description = "Report a successful backup to the dead man's switch";
+          description = "Schedule a missing-backup alert with ntfy";
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
-          unitConfig.ConditionPathExists = cfg.dms.backupUrlFile;
+          unitConfig.ConditionPathExists = cfg.ntfy.urlFile;
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = lib.getExe pingBackupDms;
+            ExecStart = lib.getExe scheduleBackupDms;
           }
           // sandbox;
         };

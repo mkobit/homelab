@@ -18,12 +18,11 @@ The alerting design must satisfy five constraints:
 
 Use hosted `ntfy.sh` over outbound HTTPS `POST` (`curl`) as the sole push channel in v1.
 Omit optional SMTP (`msmtp`) in v1 to avoid speculative option skeletons and duplicate secrets.
-Healthchecks.io sends an email if the host is unreachable or a backup is missing. It does not find a problem with `ntfy.sh` or its token: that is visible only in the journal. Run `homelab-notify --test` after each token change.
+A scheduled `ntfy` alert acts as the dead man's switch if the host is unreachable or a backup is missing. It does not find a problem with `ntfy.sh` or its token: that is visible only in the journal. Run `homelab-notify --test` after each token change.
 
 Store runtime secrets in `sops-nix` files under `/run/secrets/`:
 - `/run/secrets/alerting-ntfy-url`: Target `ntfy.sh` topic URL (required when alerting is active).
 - `/run/secrets/alerting-ntfy-token`: Optional bearer token for authenticated topics. Set `homelab.alerting.ntfy.tokenFile` to use it.
-- `/run/secrets/alerting-dms-backup-url`: Healthchecks.io ping URL for the daily backup.
 
 Follow [modules/backups.nix](../../modules/backups.nix) for secret handling:
 - Consume secret file paths through NixOS options instead of declaring `sops.secrets.*` inside `modules/alerting.nix`.
@@ -112,14 +111,23 @@ When NUT is added post-procurement, follow this privilege and timing contract:
 
 ## Dead-man's-switch (DMS)
 
-Use Healthchecks.io free tier with one secret file (`/run/secrets/alerting-dms-backup-url`) for daily backup heartbeat monitoring (`24h` period plus `12h` grace = `36h` alert).
+Replace Healthchecks.io with `ntfy` [scheduled delivery](https://docs.ntfy.sh/publish/#scheduled-delivery) (`ntfy >= 2.16.0`, maximum 3-day delay) using the same `ntfy` secret files (`/run/secrets/alerting-ntfy-url` and optional `/run/secrets/alerting-ntfy-token`).
+This decision (`homelab-yvc`) removes the need for a second device, an extra third-party account, and a new Tailscale ACL rule.
+
+After each good backup, `homelab-dms-backup.service` runs `homelab-dms-schedule` to schedule a "no good backup" alert with:
+- `Delay: <delayHours>h` (default `36h`, bounded to `1`–`72` hours).
+- `X-Sequence-ID: <sequenceId>` (default `backup-missing`), which replaces the previous scheduled message on the server so only the latest scheduled alert can fire.
+
+The daily backup DMS detects host death, power loss, internet outages, and silent backup hangs without extra secrets, wakeups, or ISP-blip noise.
 Defer a separate hourly host liveness DMS timer until operational data shows 36-hour outage detection is too slow.
-The daily backup DMS already detects host death, power loss, internet outages, and silent backup hangs without extra secrets, wakeups, or ISP-blip noise.
 
 Wire `homelab-dms-backup.service` using `systemd.services."restic-backups-${backupName}".onSuccess = [ "homelab-dms-backup.service" ]`.
-Do not place the ping in `backupCleanupCommand` (`ExecStopPost`), which runs on failed backups, or in `ExecStartPost`, which fails a completed backup if Healthchecks.io is unreachable.
-Gate `homelab-dms-backup.service` with `ConditionPathExists = cfg.dms.backupUrlFile`.
-When disabling `homelab.backups.enable`, pause the external Healthchecks.io check to avoid false alarms.
+Do not place the call in `backupCleanupCommand` (`ExecStopPost`), which runs on failed backups, or in `ExecStartPost`, which fails a completed backup if `ntfy.sh` is unreachable.
+Gate `homelab-dms-backup.service` with `ConditionPathExists = cfg.ntfy.urlFile`.
+
+Keep `homelab.alerting.dms.enable = false` by default until scheduled delivery replacement is verified on live `ntfy.sh` during setup.
+When disabled or unconfigured, the check stays off cleanly and does not affect failure alerts from the NAS.
+When disabling `homelab.backups.enable`, `homelab-dms-backup.service` is omitted.
 
 ## Boundary with ADR 0008 (observability)
 
@@ -132,7 +140,7 @@ Any future metric-threshold alerts (such as ZFS pool capacity above 80%) belong 
 Export `checks.${system}.vm-alerting` in [flake.nix](../../flake.nix) using the real NAS host configuration, secret files made at runtime, `homelab.alerting.allowInsecureHttp = true`, and a local Python HTTP mock server on `127.0.0.1`.
 Verify six behaviors in the offline VM suite:
 1. A failing watched unit triggers `OnFailure=` and delivers an `ntfy` `POST` containing the unit name without raw journal secrets.
-2. Backup unit success triggers `OnSuccess=` and delivers a DMS ping, while backup unit failure triggers `OnFailure=` and sends zero DMS pings.
+2. Backup unit success triggers `OnSuccess=` and schedules a delayed `ntfy` alert with `Delay` and `X-Sequence-ID`, replacing the previous scheduled message on the next good backup; backup unit failure triggers `OnFailure=` and schedules zero DMS messages.
 3. `/etc/zfs/zed.d/zed.rc` sets `ZED_EMAIL_PROG` and `ZED_NOTIFY_VERBOSE=0`, and invoking `homelab-notify-zed` delivers an `ntfy` `POST`.
 4. `smartd` configuration includes `-M exec` while keeping `-n standby,q`, and invoking `homelab-notify-smartd` delivers an `ntfy` `POST`.
 5. `StartLimitBurst` throttles repeated rapid failures on the same watched unit.
@@ -145,5 +153,5 @@ The suite also checks a real backup with a damaged database, a backup that is st
 
 Resolve these three decisions in `homelab-fk3.6` before implementing `homelab-fk3.7`:
 1. Approve hosted `ntfy.sh` (outbound HTTPS `POST`, no SMTP in v1) as the failure push channel.
-2. Approve Healthchecks.io daily backup DMS (`24h` period + `12h` grace) and deferring a separate host liveness DMS.
+2. Approve `ntfy` scheduled-delivery daily backup DMS (`36h` default delay, bounded `<= 72h`, default off until verified on `ntfy.sh`; updated in `homelab-yvc` from Healthchecks.io) and deferring a separate host liveness DMS.
 3. Confirm `ZED_NOTIFY_VERBOSE = false` and `homelab.alerting.enable = true` as defaults on `hosts/nas`.
