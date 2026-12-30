@@ -232,6 +232,17 @@
           backupsModule = ./modules/backups.nix;
         };
 
+        vm-e2e-backup-restore-dms = import ./tests/vm-e2e-backup-restore-dms.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          diskoModule = disko.nixosModules.disko;
+          secretsModule = ./modules/secrets.nix;
+          storageOptionsModule = ./hosts/nas/storage.nix;
+          storageZfsModule = ./modules/storage-zfs.nix;
+          backupsModule = ./modules/backups.nix;
+          alertingModule = ./modules/alerting.nix;
+        };
+
         vm-alerting = import ./tests/vm-alerting.nix { inherit pkgs nasModules; };
 
         vm-app-credentials = import ./tests/vm-app-credentials.nix {
