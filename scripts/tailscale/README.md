@@ -8,7 +8,7 @@ Check that tagged Tailscale nodes have key expiry disabled.
 
 - `check-key-expiry.sh` takes no arguments. `TAILSCALE_BIN` and `JQ_BIN` replace the tools. [scripts/tailscale/check-key-expiry.sh:TAILSCALE_BIN] [scripts/tailscale/check-key-expiry.sh:JQ_BIN]
 - Exit status 0 means no tagged node has an expiry date. [scripts/tailscale/check-key-expiry.sh:expiring_nodes]
-- The host module and each sidecar run the script from a timer. A sidecar can turn it off with `requireKeyExpiryDisabled`. [modules/tailscale.nix:tailscale-key-expiry-check] [modules/tailscale-sidecar.nix:requireKeyExpiryDisabled]
+- The host module and each sidecar run the script from a timer. A sidecar can turn it off with `requireKeyExpiryDisabled`, and skips the check while it is stopped. [modules/tailscale.nix:tailscale-key-expiry-check] [modules/tailscale-sidecar.nix:requireKeyExpiryDisabled]
 
 ## Invariants
 

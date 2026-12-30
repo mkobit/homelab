@@ -1,6 +1,6 @@
 # ADR 0017: Single sign-in for household and administrator apps
 
-- Status: **Accepted** (`homelab-dpp`, owner decision 2026-12-25). Nothing is built or tested on a device.
+- Status: **Accepted** (`homelab-dpp`, owner decision 2026-12-25). The credentials from sops are built (`homelab-7v7`). Nothing is tested on a device.
 - Related: `BR-01`, `BR-02`, `BR-03`, and ADRs [0003](0003-networking-and-access.md), [0009](0009-immich-photos.md), [0010](0010-music-spotify-and-ai-curation.md), [0014](0014-torrent-control-plane-tcp-bridge.md)
 - Evidence: a link marks a cited fact, checked on 2026-12-25. **Reasoned** marks a conclusion that no source states and no test confirms.
 
@@ -84,12 +84,14 @@ Single sign-in does not prevent the lockout, because qBittorrent has no OIDC. AP
 
 ## First start without a password
 
-| App | Can settings close the window? (from source code, not tested) |
+`homelab.appCredentials` uses the methods in this table, and [test-images.sh](../../scripts/app-credentials/test-images.sh) proves them for each pinned image. See [App credentials](../app-credentials.md).
+
+| App | Can settings close the window? |
 | :--- | :--- |
 | Radarr, Sonarr, Lidarr, Prowlarr | **Yes.** Set `<APP>__AUTH__METHOD=Forms`, and `<APP>__AUTH__APIKEY` [from sops](https://github.com/Radarr/Radarr/blob/v5.28.0.10274/src/NzbDrone.Common/Options/AuthOptions.cs). The app then has no user, so nobody can sign in. Create the user [through the API](https://github.com/Radarr/Radarr/blob/v5.28.0.10274/src/Radarr.Api.V3/Config/HostConfigController.cs) with the key. No environment variable sets the user. Do not set `<APP>__AUTH__ENABLED`, because it [selects Basic](https://github.com/Radarr/Radarr/blob/v5.28.0.10274/src/NzbDrone.Core/Configuration/ConfigFileProvider.cs). |
 | qBittorrent | **Already closed** by a temporary password in the log. A first configuration file can hold the password hash and API key. |
 | Bazarr | **Yes**, with a first `config.yaml` that has the sign-in type, user, password hash, and API key. The default is no sign-in. The Google client secret can come from [a file or an environment variable](https://github.com/morpheus65535/bazarr/blob/v1.6.3/bazarr/app/oidc.py). |
-| Immich, Jellyfin, Navidrome | **No supported setting found.** The first visitor can become the administrator ([Immich](https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/partials/_register-admin.md), [ADR 0003](0003-networking-and-access.md#jellyfin-accounts) for Jellyfin). Keep the Tailscale sidecar off until setup is complete. Navidrome has only a [developer option](https://github.com/navidrome/navidrome/blob/v0.65.0/server/initial_setup.go). |
+| Immich, Jellyfin, Navidrome | **No supported setting found, but the API can create the first administrator** (tested on 2026-12-25). The first visitor can become the administrator ([Immich](https://github.com/immich-app/immich/blob/v4.0.1/docs/docs/partials/_register-admin.md), [ADR 0003](0003-networking-and-access.md#jellyfin-accounts) for Jellyfin). The Tailscale sidecar stays off until the setup unit is successful. Immich gets its unit with `homelab-4te.2`. Navidrome has only a [developer option](https://github.com/navidrome/navidrome/blob/v0.65.0/server/initial_setup.go). |
 
 ## Outage and break-glass login
 

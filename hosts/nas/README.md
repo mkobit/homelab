@@ -16,6 +16,7 @@ This directory composes the service modules into the base NAS host. It keeps har
 
 - `bootDevice` stays `null` and `dataPoolDevices` stays empty in the base fixtures. The `vm-smoke` check asserts this. [flake.nix:vm-smoke]
 - The production module rejects the placeholder host ID `deadbeef` and a missing boot device. It does not check the data pool devices. [hosts/nas/production.nix:assertions]
+- The production module rejects an enabled app without `homelab.appCredentials.enable`. [hosts/nas/production.nix:appCredentials]
 - `system.stateVersion` must not change after the first bare-metal install. [hosts/nas/default.nix:system.stateVersion]
 - Before you enable the UPS, supply a SOPS file that contains the `nut-monitor` key. [hosts/nas/hardware.nix:sops.secrets.nut-monitor]
 - `upsd` listens on `127.0.0.1` only. [hosts/nas/hardware.nix:upsd]

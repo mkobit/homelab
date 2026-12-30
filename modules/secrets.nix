@@ -2,6 +2,7 @@
 
 let
   cfg = config.homelab.secrets;
+  appCredentials = config.homelab.appCredentials or { };
 in
 {
   options.homelab.secrets = {
@@ -34,6 +35,10 @@ in
       };
       gnupg.sshKeyPaths = [ ];
       defaultSopsFile = lib.mkIf (cfg.defaultSopsFile != null) cfg.defaultSopsFile;
+      secrets = lib.mapAttrs (_: restartUnits: {
+        inherit (appCredentials) sopsFile;
+        inherit restartUnits;
+      }) (appCredentials.sopsSecrets or { });
     };
   };
 }

@@ -63,7 +63,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music. On a new or reset instance, anyone who can connect can create the admin account, so keep this false until you create it through an SSH tunnel to 127.0.0.1:4533.";
+        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music. On a new or reset instance, anyone who can connect can create the admin account, so use homelab.appCredentials. It keeps the sidecar off until the account exists.";
       };
 
       authKeyFile = lib.mkOption {

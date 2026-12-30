@@ -45,6 +45,7 @@
           zizmor
           gitleaks
           nixfmt
+          (python3.withPackages (packages: [ packages.pyyaml ]))
           statix
           deadnix
         ];
@@ -52,6 +53,7 @@
 
       nixosModules = {
         alerting = ./modules/alerting.nix;
+        app-credentials = ./modules/app-credentials.nix;
         app-networks = ./modules/app-networks.nix;
         backups = ./modules/backups.nix;
         bazarr = ./modules/bazarr.nix;
@@ -224,6 +226,20 @@
         };
 
         vm-alerting = import ./tests/vm-alerting.nix { inherit pkgs nasModules; };
+
+        vm-app-credentials = import ./tests/vm-app-credentials.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          secretsModule = ./modules/secrets.nix;
+          vpnNetnsModule = ./modules/vpn-netns.nix;
+          torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleModule = ./modules/tailscale.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          jellyfinModule = ./modules/jellyfin.nix;
+          bazarrModule = ./modules/bazarr.nix;
+          alertingModule = ./modules/alerting.nix;
+          appCredentialsModule = ./modules/app-credentials.nix;
+        };
 
         vm-app-networks = import ./tests/vm-app-networks.nix {
           inherit pkgs;
