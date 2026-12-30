@@ -107,9 +107,38 @@ pkgs.testers.runNixOSTest {
       };
       system.activationScripts.setupSecrets.deps = lib.mkAfter [ "installTestAgeKey" ];
 
-      homelab.secrets = {
-        ageKeyFile = "/var/lib/sops-nix/key.txt";
-        defaultSopsFile = "${testFixtures}/secrets.sops.yaml";
+      homelab = {
+        secrets = {
+          ageKeyFile = "/var/lib/sops-nix/key.txt";
+          defaultSopsFile = "${testFixtures}/secrets.sops.yaml";
+        };
+
+        backups = {
+          repository = "/var/lib/restic-repo";
+          repositoryFile = null;
+          passwordFile = config.sops.secrets."restic-password".path;
+          environmentFile = null;
+          initialize = true;
+          prepare.zfsDatasets = [
+            "tank/photos"
+            "tank/music"
+            "tank/documents"
+          ];
+        };
+
+        alerting = {
+          enable = true;
+          allowInsecureHttp = true;
+          ntfy = {
+            urlFile = config.sops.secrets."alerting-ntfy-url".path;
+            tokenFile = config.sops.secrets."alerting-ntfy-token".path;
+          };
+          dms = {
+            enable = true;
+            delayHours = 36;
+            sequenceId = "backup-missing";
+          };
+        };
       };
 
       sops.validateSopsFiles = false;
@@ -149,33 +178,6 @@ pkgs.testers.runNixOSTest {
         serviceConfig = {
           Type = "simple";
           ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
-        };
-      };
-
-      homelab.backups = {
-        repository = "/var/lib/restic-repo";
-        repositoryFile = null;
-        passwordFile = config.sops.secrets."restic-password".path;
-        environmentFile = null;
-        initialize = true;
-        prepare.zfsDatasets = [
-          "tank/photos"
-          "tank/music"
-          "tank/documents"
-        ];
-      };
-
-      homelab.alerting = {
-        enable = true;
-        allowInsecureHttp = true;
-        ntfy = {
-          urlFile = config.sops.secrets."alerting-ntfy-url".path;
-          tokenFile = config.sops.secrets."alerting-ntfy-token".path;
-        };
-        dms = {
-          enable = true;
-          delayHours = 36;
-          sequenceId = "backup-missing";
         };
       };
 
