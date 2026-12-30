@@ -63,9 +63,8 @@ let
     # An operator creates the pool by hand, so there are no dataPoolDevices.
     homelab.storage.dataPoolMountpoint = "/tank";
   };
-  evalFails =
-    module:
-    !(builtins.tryEval (builtins.deepSeq (evalNas module).homelab.alerting.dms true)).success;
+  dmsOf = m: (evalNas m).homelab.alerting.dms;
+  evalFails = m: !(builtins.tryEval (builtins.deepSeq (dmsOf m) true)).success;
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
 in
 # Disabled alerting leaves no trace in the units, ZED, or smartd.
