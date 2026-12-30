@@ -175,8 +175,8 @@ pkgs.testers.runNixOSTest {
     with subtest("BR-03: ConditionPathExists guards secret-consuming units and no secret leaks"):
         nas.succeed("mkdir -p /run/secrets && printf 'IMMICH_TEST_ENV=%s\\n' '${secretMarker}' > /run/secrets/immich-env && chmod 0600 /run/secrets/immich-env")
         for unit in ("podman-immich-server.service", "podman-immich-postgres.service"):
-            cond = nas.succeed(f"systemctl show -p ConditionPathExists --value {unit}")
-            assert "/run/secrets/immich-env" in cond, f"{unit} must guard on /run/secrets/immich-env"
+            unit_cfg = nas.succeed(f"systemctl cat {unit}")
+            assert "ConditionPathExists=/run/secrets/immich-env" in unit_cfg, f"{unit} must guard on /run/secrets/immich-env"
         nas.fail("grep -rq '${secretMarker}' /etc/systemd/system/")
         nas.fail("journalctl | grep -q '${secretMarker}'")
 
