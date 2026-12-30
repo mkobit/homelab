@@ -29,6 +29,7 @@ let
 
   mkServiceOptions =
     {
+      name,
       description,
       defaultImage,
       defaultPort,
@@ -51,6 +52,33 @@ let
         type = lib.types.listOf lib.types.str;
         default = [ ];
         description = "Runtime environment files (for example SOPS-decrypted /run/secrets/* paths, never /nix/store).";
+      };
+
+      tailscaleSidecar = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Expose ${description} over Tailscale HTTPS via homelab.tailscaleSidecars.${name}.";
+        };
+
+        hostname = lib.mkOption {
+          type = lib.types.str;
+          default = name;
+          description = "MagicDNS hostname for the ${name} Tailscale sidecar.";
+        };
+
+        tags = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ cfg.tailscaleAdmin.tag ];
+          defaultText = lib.literalExpression "[ config.homelab.torrentStack.tailscaleAdmin.tag ]";
+          description = "Tailscale ACL tags advertised by the ${name} sidecar (must stay [ config.homelab.torrentStack.tailscaleAdmin.tag ]).";
+        };
+
+        authKeyFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Path to a SOPS-decrypted pre-tagged auth key file for the ${name} sidecar (must not be in /nix/store per BR-03).";
+        };
       };
     }
     // {
@@ -81,12 +109,20 @@ let
 
   commonEnv.TZ = cfg.timezone;
 
-  allEnvFiles =
-    lib.optionals cfg.qbittorrent.enable cfg.qbittorrent.environmentFiles
-    ++ lib.optionals cfg.prowlarr.enable cfg.prowlarr.environmentFiles
-    ++ lib.optionals cfg.radarr.enable cfg.radarr.environmentFiles
-    ++ lib.optionals cfg.sonarr.enable cfg.sonarr.environmentFiles
-    ++ lib.optionals cfg.lidarr.enable cfg.lidarr.environmentFiles;
+  allServices = {
+    inherit (cfg)
+      qbittorrent
+      prowlarr
+      radarr
+      sonarr
+      lidarr
+      ;
+  };
+  enabledSidecars = lib.filterAttrs (_: svc: svc.enable && svc.tailscaleSidecar.enable) allServices;
+
+  allEnvFiles = lib.concatLists (
+    lib.mapAttrsToList (_: svc: lib.optionals svc.enable svc.environmentFiles) allServices
+  );
 
   mkArrContainer =
     name: svcCfg: mediaSubdir:
@@ -237,12 +273,14 @@ in
     };
 
     qbittorrent = mkServiceOptions {
+      name = "qbittorrent";
       description = "qBittorrent (isolated in netns/vpn)";
       defaultImage = ociImage.catalog.qbittorrent;
       defaultPort = 8080;
     };
 
     prowlarr = mkServiceOptions {
+      name = "prowlarr";
       description = "Prowlarr indexer manager";
       defaultImage = ociImage.catalog.prowlarr;
       defaultPort = 9696;
@@ -261,18 +299,21 @@ in
     };
 
     radarr = mkImportManagerOptions {
+      name = "radarr";
       description = "Radarr movie manager";
       defaultImage = ociImage.catalog.radarr;
       defaultPort = 7878;
     };
 
     sonarr = mkImportManagerOptions {
+      name = "sonarr";
       description = "Sonarr TV manager";
       defaultImage = ociImage.catalog.sonarr;
       defaultPort = 8989;
     };
 
     lidarr = mkImportManagerOptions {
+      name = "lidarr";
       description = "Lidarr music manager";
       defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
@@ -304,7 +345,24 @@ in
         assertion = !(builtins.any (p: lib.hasPrefix "/nix/store" (toString p)) allEnvFiles);
         message = "torrentStack environmentFiles must not reference /nix/store paths (BR-03).";
       }
-    ];
+    ]
+    ++ lib.flatten (
+      lib.mapAttrsToList (name: svc: [
+        {
+          assertion =
+            svc.tailscaleSidecar.authKeyFile == null
+            || !(lib.hasPrefix "/nix/store" (toString svc.tailscaleSidecar.authKeyFile));
+          message = "homelab.torrentStack.${name}.tailscaleSidecar.authKeyFile must not reference /nix/store paths (BR-03).";
+        }
+        {
+          assertion =
+            !svc.enable
+            || !svc.tailscaleSidecar.enable
+            || svc.tailscaleSidecar.tags == [ cfg.tailscaleAdmin.tag ];
+          message = "homelab.torrentStack.${name}.tailscaleSidecar.tags must remain strictly [ config.homelab.torrentStack.tailscaleAdmin.tag ] (ADR 0005).";
+        }
+      ]) allServices
+    );
 
     homelab = {
       # Internet access is TCP 443 and DNS only. The VPN namespace has its own path to the internet.
@@ -329,6 +387,13 @@ in
           };
         };
       vpnNetns.controlProxy.ports = controlPorts;
+      # VPN-mode services (qBittorrent, Prowlarr) are reached via their ADR 0014 loopback control proxy sockets.
+      tailscaleSidecars = lib.mapAttrs (_: svc: {
+        enable = true;
+        upstreamHost = "127.0.0.1";
+        upstreamPort = svc.port;
+        inherit (svc.tailscaleSidecar) hostname tags authKeyFile;
+      }) enabledSidecars;
     };
 
     users = linuxserver.account owner;
