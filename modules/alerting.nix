@@ -7,6 +7,11 @@
 
 let
   cfg = config.homelab.alerting;
+  ociContainers = config.virtualisation.oci-containers.containers or { };
+  ociBackend = config.virtualisation.oci-containers.backend or "podman";
+  enabledSidecars = lib.filterAttrs (_: sidecar: sidecar.enable) (
+    config.homelab.tailscaleSidecars or { }
+  );
   torrentStack = config.homelab.torrentStack or { };
   backupsEnabled = config.homelab.backups.enable or false;
   backupUnit = "restic-backups-${config.homelab.backups.backupName}";
@@ -227,7 +232,7 @@ in
     watchedUnits = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Services that send an alert when they fail. The module adds the backup, storage, Tailscale, and VPN services of the active modules. Each name must be a service that exists on the host.";
+      description = "Services that send an alert when they fail. The module adds the backup, storage, Tailscale, app container, sidecar, and VPN services of the active modules. Each name must be a service that exists on the host.";
     };
 
     retryIntervalSec = lib.mkOption {
@@ -259,6 +264,17 @@ in
         map (pool: "zfs-import-${pool}") config.boot.zfs.extraPools ++ [ "zfs-mount" ]
       )
       ++ lib.optional config.services.tailscale.enable "tailscale-key-expiry-check"
+      ++ map (name: "${ociBackend}-${name}") (lib.attrNames ociContainers)
+      ++ lib.flatten (
+        lib.mapAttrsToList (
+          name: sidecar:
+          [
+            "tailscale-sidecar-${name}"
+            "tailscale-sidecar-${name}-serve"
+          ]
+          ++ lib.optional sidecar.requireKeyExpiryDisabled "tailscale-sidecar-${name}-key-expiry-check"
+        ) enabledSidecars
+      )
       ++ lib.optional (config.boot.zfs.enabled && config.services.zfs.autoScrub.enable) "zfs-scrub"
       # The VPN units do not fail when they stop normally. The leak check finds a tunnel that is up
       # but has no connection.
