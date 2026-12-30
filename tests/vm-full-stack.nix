@@ -262,10 +262,10 @@ pkgs.testers.runNixOSTest {
       };
 
       systemd.tmpfiles.rules = [
-        "d /var/lib/media/downloads 0750 1000 1000 -"
-        "d /var/lib/media/movies 0750 1000 1000 -"
-        "d /var/lib/media/tv 0750 1000 1000 -"
-        "d /var/lib/media/music 0750 1000 1000 -"
+        "d /var/lib/media/downloads 2770 root 2100 -"
+        "d /var/lib/media/movies 2770 root 2100 -"
+        "d /var/lib/media/tv 2770 root 2100 -"
+        "d /var/lib/media/music 2770 root 2100 -"
       ];
     };
 
@@ -356,8 +356,10 @@ pkgs.testers.runNixOSTest {
           assert f"{lan_ip}:8096" in lan_socket, f"Expected Jellyfin LAN socket on {lan_ip}:8096, got {lan_socket!r}"
 
       with subtest("No UID/GID, bridge, or VPN namespace isolation conflicts"):
-          nas.succeed("getent passwd 1000 | grep -q '^media-1000:'")
-          nas.succeed("getent group 1000 | grep -q '^media-1000:'")
+          for uid in range(2101, 2109):
+              nas.succeed(f"getent passwd {uid} | grep -q '^media-{uid}:'")
+              nas.succeed(f"getent group {uid} | grep -q '^media-{uid}:'")
+          nas.succeed("getent group 2100 | grep -q '^media-2100:'")
           qbt_exec = nas.succeed("systemctl show -p ExecStart --value podman-qbittorrent.service")
           qbt_unit = nas.succeed(f"cat {qbt_exec.split('path=')[1].split()[0].rstrip(';')}")
           assert "--network=ns:/run/netns/vpn" in qbt_unit, "qBittorrent must run in netns/vpn (BR-02)"
