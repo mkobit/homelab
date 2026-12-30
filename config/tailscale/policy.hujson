@@ -27,17 +27,24 @@
 
   // Deny-by-default network grants
   "grants": [
-    // 1. Admins: full access to NAS and all service sidecars
+    // 1a. Admins: full access to NAS host
+    {
+      "src": ["autogroup:admin"],
+      "dst": ["tag:nas"],
+      "ip": ["*"]
+    },
+
+    // 1b. Admins: HTTPS only to service sidecars (prevents userspace-networking
+    // forwarding to unrelated loopback ports such as qBittorrent 8080)
     {
       "src": ["autogroup:admin"],
       "dst": [
-        "tag:nas",
         "tag:photos",
         "tag:media",
         "tag:media-share",
         "tag:admin-apps"
       ],
-      "ip": ["*"]
+      "ip": ["tcp:443"]
     },
 
     // 2. Admins and travel TV: internet exit-node access only via tag:nas
@@ -94,12 +101,20 @@
   "tests": [
     {
       "src": "owner@example.com",
+      "proto": "tcp",
       "accept": [
         "tag:nas:22",
         "tag:photos:443",
         "tag:media:443",
         "tag:music:443",
         "tag:admin-apps:443"
+      ],
+      "deny": [
+        "tag:photos:8080",
+        "tag:media:8080",
+        "tag:media-share:8080",
+        "tag:music:8080",
+        "tag:admin-apps:8080"
       ]
     },
     {

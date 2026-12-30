@@ -175,6 +175,34 @@ Path(sys.argv[2]).write_text(src, encoding="utf-8")
 PY
   assert_fail_with "Rejects root in ssh users" "exclude 'root' and '*'" "${bad_ssh_root}"
 
+  # 12. Admin granted wildcard ports to sidecar tags rejected.
+  local bad_admin_sidecar_ip="${TMP_ROOT}/bad-admin-sidecar-ip.hujson"
+  python3 - "${PROD_POLICY}" "${bad_admin_sidecar_ip}" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+src = src.replace(
+    '"dst": [\n        "tag:photos",\n        "tag:media",\n        "tag:media-share",\n        "tag:admin-apps"\n      ],\n      "ip": ["tcp:443"]',
+    '"dst": [\n        "tag:photos",\n        "tag:media",\n        "tag:media-share",\n        "tag:admin-apps"\n      ],\n      "ip": ["*"]',
+    1,
+)
+Path(sys.argv[2]).write_text(src, encoding="utf-8")
+PY
+  assert_fail_with "Rejects wildcard ports on admin sidecar grant" "targeting sidecar tags" "${bad_admin_sidecar_ip}"
+
+  # 13. Missing admin deny test for port 8080 on sidecar tags rejected.
+  local bad_missing_8080_deny="${TMP_ROOT}/bad-missing-8080-deny.hujson"
+  python3 - "${PROD_POLICY}" "${bad_missing_8080_deny}" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+src = src.replace('"tag:admin-apps:8080"', '"tag:admin-apps:9999"', 1)
+Path(sys.argv[2]).write_text(src, encoding="utf-8")
+PY
+  assert_fail_with "Rejects missing admin port 8080 deny test" "admin is denied port 8080" "${bad_missing_8080_deny}"
+
   printf '\nSummary: %d tests run, %d failed.\n' "${TESTS_RUN}" "${TESTS_FAILED}"
   if [[ ${TESTS_FAILED} -ne 0 ]]; then
     exit 1

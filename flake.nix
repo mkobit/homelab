@@ -267,6 +267,7 @@
           firewallModule = ./modules/firewall.nix;
           vpnNetnsModule = ./modules/vpn-netns.nix;
           torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
         };
 
         vm-deploy-rollback = import ./tests/vm-deploy-rollback.nix { inherit pkgs; };

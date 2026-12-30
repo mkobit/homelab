@@ -168,6 +168,14 @@ def validate_policy(path: Path) -> list[str]:
         errors.append("'grants' must be a non-empty list")
         grants = []
 
+    sidecar_tags = {
+        "tag:photos",
+        "tag:media",
+        "tag:media-share",
+        "tag:music",
+        "tag:admin-apps",
+    }
+
     broad_sources = {"*", "autogroup:member", "autogroup:all"}
     for idx, grant in enumerate(grants):
         if not isinstance(grant, dict):
@@ -222,6 +230,11 @@ def validate_policy(path: Path) -> list[str]:
             if ip != ["tcp:443"]:
                 errors.append(f"grants[{idx}] for autogroup:shared must only allow ['tcp:443'], got {ip!r}")
 
+        if set(dst) & sidecar_tags and ip != ["tcp:443"]:
+            errors.append(
+                f"grants[{idx}] targeting sidecar tags {sorted(set(dst) & sidecar_tags)} must only allow ['tcp:443'], got {ip!r}"
+            )
+
         if src != ["autogroup:admin"] and dst != ["autogroup:internet"]:
             for proto_port in ip:
                 if proto_port in {"*", "*:*"} or ":22" in proto_port or proto_port == "22":
@@ -250,6 +263,16 @@ def validate_policy(path: Path) -> list[str]:
         errors.append("'tests' must be a non-empty list")
     else:
         family_members = set(groups.get("group:family", [])) if isinstance(groups, dict) else set()
+        has_admin_sidecar_deny = any(
+            isinstance(t, dict)
+            and t.get("src") != "tag:travel-tv"
+            and t.get("src") not in family_members
+            and {f"{tag}:8080" for tag in sidecar_tags}.issubset(set(t.get("deny", [])))
+            for t in tests
+        )
+        if not has_admin_sidecar_deny:
+            errors.append("'tests' must assert admin is denied port 8080 on all sidecar tags")
+
         has_family_deny = any(
             isinstance(t, dict)
             and t.get("src") in family_members

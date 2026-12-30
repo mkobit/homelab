@@ -4,6 +4,7 @@
   firewallModule ? ../modules/firewall.nix,
   vpnNetnsModule ? ../modules/vpn-netns.nix,
   torrentStackModule ? ../modules/torrent-stack.nix,
+  tailscaleSidecarModule ? ../modules/tailscale-sidecar.nix,
   alertingModule ? ../modules/alerting.nix,
 }:
 
@@ -23,14 +24,36 @@ pkgs.testers.runNixOSTest {
 
   nodes = {
     nas =
-      { lib, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       {
         imports = [
           firewallModule
           vpnNetnsModule
           torrentStackModule
+          tailscaleSidecarModule
           alertingModule
         ];
+
+        assertions =
+          map
+            (svc: {
+              assertion =
+                config.homelab.tailscaleSidecars.${svc}.upstreamHost == "127.0.0.1"
+                && config.homelab.tailscaleSidecars.${svc}.tags == [ "tag:admin-apps" ];
+              message = "${svc} sidecar must use 127.0.0.1 and tag:admin-apps";
+            })
+            [
+              "qbittorrent"
+              "prowlarr"
+              "radarr"
+              "sonarr"
+              "lidarr"
+            ];
 
         virtualisation.vlans = [
           1
@@ -64,11 +87,18 @@ pkgs.testers.runNixOSTest {
 
           torrentStack = {
             enable = true;
-            qbittorrent.enable = true;
+            qbittorrent = {
+              enable = true;
+              tailscaleSidecar.enable = true;
+            };
             prowlarr = {
               enable = true;
               useVpnNamespace = true;
+              tailscaleSidecar.enable = true;
             };
+            radarr.tailscaleSidecar.enable = true;
+            sonarr.tailscaleSidecar.enable = true;
+            lidarr.tailscaleSidecar.enable = true;
             leakCheck = {
               enable = true;
               ipCheckUrl = "http://192.168.2.1:8081/ip";
@@ -477,6 +507,29 @@ pkgs.testers.runNixOSTest {
         nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
         nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
         nas.succeed(connect("10.89.103.1", 8080, radarr))
+
+    with subtest("Tailscale sidecars wire loopback upstreams for torrentStack services"):
+        expected_sidecars = {
+            "qbittorrent": 8080,
+            "prowlarr": 9696,
+            "radarr": 7878,
+            "sonarr": 8989,
+            "lidarr": 8686,
+        }
+        for svc, port in expected_sidecars.items():
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}.service")
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}-serve.service")
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}-key-expiry-check.timer")
+            nas.succeed(f"systemctl is-enabled tailscale-sidecar-{svc}.service")
+            nas.succeed(f"test -S /run/tailscale-sidecar-{svc}/tailscaled.sock")
+            serve_exec = nas.succeed(
+                f"systemctl show -p ExecStart --value tailscale-sidecar-{svc}-serve.service"
+            )
+            serve_script = serve_exec.split(";")[0].strip().split("path=")[1].split()[0]
+            content = nas.succeed(f"cat {serve_script}")
+            assert f"http://127.0.0.1:{port}" in content, (
+                f"Expected loopback upstream http://127.0.0.1:{port} in {svc} serve script"
+            )
 
     with subtest("The control listeners are closed while the firewall is not loaded"):
         # The proxy is active after the connection above, and it also holds the listening socket.
