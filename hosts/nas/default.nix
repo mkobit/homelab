@@ -36,15 +36,25 @@
   # Power-loss metadata resilience (BR-04): ZFS and periodic scrubs.
   boot.supportedFilesystems = [ "zfs" ];
   boot.zfs.forceImportRoot = false;
-  services.zfs.autoScrub.enable = true;
 
-  # SMART monitoring: -n standby avoids waking spun-down HDDs for routine checks.
-  # -M diminishing repeats a disk alert after 1, 2, 4, ... days. It needs a notification method.
-  services.smartd = {
-    enable = true;
-    defaults.autodetected =
-      "-a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)"
-      + lib.optionalString config.homelab.alerting.enable " -M diminishing";
+  services = {
+    zfs.autoScrub.enable = true;
+
+    # SMART monitoring: -n standby avoids waking spun-down HDDs for routine checks.
+    # -M diminishing repeats a disk alert after 1, 2, 4, ... days. It needs a notification method.
+    smartd = {
+      enable = true;
+      defaults.autodetected =
+        "-a -o on -S on -n standby,q -s (S/../.././02|L/../../6/03)"
+        + lib.optionalString config.homelab.alerting.enable " -M diminishing";
+    };
+
+    # Explicit OpenSSH hardening (BR-01). Does not enable sshd on its own.
+    openssh.settings = {
+      PermitRootLogin = "no";
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+    };
   };
 
   # Failure alerts (ADR 0007). Without the secret files, the host only logs a warning.

@@ -201,6 +201,11 @@ pkgs.testers.runNixOSTest {
       assert re.fullmatch(r"[a-z0-9.-]+/[a-z0-9._/-]+:[^:@]+@sha256:[0-9a-f]{64}", image), "Expected digest-pinned Jellyfin image"
 
       assert "--user=2001:2002" in jellyfin_unit, "Expected configured process UID and primary GID"
+      assert "--cap-drop=ALL" in jellyfin_unit, "Expected --cap-drop=ALL on Jellyfin container"
+      assert "--security-opt=no-new-privileges" in jellyfin_unit, "Expected --security-opt=no-new-privileges on Jellyfin container"
+      assert "--read-only" in jellyfin_unit, "Expected --read-only on Jellyfin container"
+      assert "--mount=type=tmpfs,destination=/tmp,tmpfs-mode=1777" in jellyfin_unit, "Expected tmpfs /tmp mount on Jellyfin container"
+      assert "--memory=2g" in jellyfin_unit, "Expected --memory=2g on Jellyfin container"
       assert "PUID=" not in jellyfin_unit and "PGID=" not in jellyfin_unit, "Unexpected legacy UID/GID variables"
       assert "--device=/dev/dri/renderD128:/dev/dri/renderD128" in jellyfin_unit, "Expected render node mapping"
       assert set(re.findall(r"--group-add=[0-9]+", jellyfin_unit)) == {

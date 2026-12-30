@@ -377,6 +377,11 @@ in
     boot.kernel.sysctl = {
       "net.ipv4.ip_forward" = 1;
       "net.ipv4.conf.all.route_localnet" = 0;
+      "net.ipv4.conf.all.accept_redirects" = 0;
+      "net.ipv6.conf.all.accept_redirects" = 0;
+      "net.ipv4.conf.all.send_redirects" = 0;
+      "kernel.kptr_restrict" = 2;
+      "kernel.dmesg_restrict" = 1;
     }
     // builtins.listToAttrs (
       map (iface: lib.nameValuePair "net.ipv4.conf.${iface}.route_localnet" 0) (

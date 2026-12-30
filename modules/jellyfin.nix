@@ -475,6 +475,12 @@ in
           };
           extraOptions = [
             "--user=${toString cfg.puid}:${toString cfg.pgid}"
+            "--cap-drop=ALL"
+            "--security-opt=no-new-privileges"
+            "--read-only"
+            "--mount=type=tmpfs,destination=/tmp,tmpfs-mode=1777"
+            # Podman puts the container in its own cgroup, so MemoryMax on the unit does not limit it.
+            "--memory=2g"
           ]
           ++ lib.optionals cfg.vaapi.enable [
             "--device=${cfg.vaapi.renderDevice}:${cfg.vaapi.renderDevice}"
