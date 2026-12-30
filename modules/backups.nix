@@ -225,6 +225,8 @@ let
     export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
     export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
     export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
+    export PG_DUMP_LOCK_WAIT_TIMEOUT=${lib.escapeShellArg (toString cfg.prepare.pgDumpLockWaitTimeout)}
+    export PG_DUMP_TIMEOUT=${lib.escapeShellArg (toString cfg.prepare.pgDumpTimeout)}
 
     ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${stageCommand}
   '';
@@ -378,6 +380,18 @@ in
         type = lib.types.str;
         default = "/var/backups/db/immich.dump";
         description = "Target file path for the verified PostgreSQL custom-format dump.";
+      };
+
+      pgDumpLockWaitTimeout = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 30000;
+        description = "Maximum time in milliseconds that pg_dump waits for table locks before aborting and restarting appService.";
+      };
+
+      pgDumpTimeout = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 300;
+        description = "Maximum wall-clock time in seconds for pg_dump before it is terminated and appService is restarted.";
       };
 
       zfsDatasets = lib.mkOption {

@@ -110,6 +110,7 @@ pkgs.testers.runNixOSTest {
         passwordFile = config.sops.secrets."restic-password".path;
         environmentFile = null;
         initialize = true;
+        prepare.pgDumpLockWaitTimeout = 2000;
         prepare.zfsDatasets = [
           "tank/photos"
           "tank/photos/child"
@@ -325,6 +326,39 @@ pkgs.testers.runNixOSTest {
         nas.succeed("zfs release test tank/documents@restic-staging")
         nas.succeed("systemctl start restic-backups-offsite.service")
         assert nas.succeed(count_snapshots).strip() == "2", "The recovery run must make a backup"
+
+    with subtest("homelab-fk3.14: blocked pg_dump aborts on lock-wait-timeout and restarts the service"):
+        nas.succeed("rm -f /tank/photos/written-after-restart")
+        cursor = nas.succeed("journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p'").strip()
+        nas.succeed(
+            "psql -U root -d immich -c "
+            "\"BEGIN; LOCK TABLE assets IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(15); COMMIT;\" "
+            ">/dev/null 2>&1 & echo $! > /run/pg-lock.pid"
+        )
+        nas.wait_until_succeeds(
+            "psql -U root -d immich -tAc "
+            "\"SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND relation = 'assets'::regclass;\" "
+            "| grep -qx 1"
+        )
+        nas.fail("systemctl start restic-backups-offsite.service")
+        nas.succeed("systemctl is-active immich-server.service")
+        nas.succeed("test -e /tank/photos/written-after-restart")
+        lock_log = nas.succeed(f"journalctl -u restic-backups-offsite.service --after-cursor='{cursor}'")
+        assert "canceling statement due to statement timeout" in lock_log, (
+            f"Expected statement timeout error in journal: {lock_log}"
+        )
+        assert "LOCK TABLE public.assets IN ACCESS SHARE MODE" in lock_log, (
+            f"Expected lock wait on public.assets in journal: {lock_log}"
+        )
+        assert nas.succeed(count_snapshots).strip() == "2", "A lock-timed-out prepare step must not make a backup"
+        nas.succeed("kill $(cat /run/pg-lock.pid) 2>/dev/null || true; rm -f /run/pg-lock.pid")
+        nas.wait_until_succeeds(
+            "psql -U root -d immich -tAc "
+            "\"SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock' AND relation = 'assets'::regclass;\" "
+            "| grep -qx 0"
+        )
+        nas.succeed("systemctl start restic-backups-offsite.service")
+        assert nas.succeed(count_snapshots).strip() == "3", "The backup must succeed after the lock is released"
 
     # Each case leaves an empty folder at the mount point. restic saves such a live folder with exit code 0.
     def assert_no_backup(machine, password_file, reason):

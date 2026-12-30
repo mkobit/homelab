@@ -41,6 +41,9 @@ done
 if [[ -n "$part_file" ]]; then
     printf 'partial-dump-data\n' > "$part_file"
 fi
+if [[ "${MOCK_PG_DUMP_SLEEP:-0}" -gt 0 ]]; then
+    sleep "$MOCK_PG_DUMP_SLEEP"
+fi
 if [[ "${MOCK_PG_DUMP_FAIL:-0}" -eq 1 ]]; then
     exit 1
 fi
@@ -112,8 +115,36 @@ teardown() {
 
     grep -Fxq "systemctl stop immich-server" "$CALLS_LOG"
     grep -Fxq "systemctl start immich-server" "$CALLS_LOG"
-    grep -q "^pg_dump -Fc -f ${DUMP_FILE}\.part " "$CALLS_LOG"
+    grep -q "^pg_dump -Fc --lock-wait-timeout=30000 -f ${DUMP_FILE}\.part " "$CALLS_LOG"
     grep -Fxq "pg_restore --list ${DUMP_FILE}.part" "$CALLS_LOG"
+}
+
+@test "restic-prepare.sh forwards custom PG_DUMP_LOCK_WAIT_TIMEOUT to pg_dump" {
+    PG_DUMP_LOCK_WAIT_TIMEOUT=5000 run "$PREPARE_SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -q "^pg_dump -Fc --lock-wait-timeout=5000 -f ${DUMP_FILE}\.part " "$CALLS_LOG"
+}
+
+@test "restic-prepare.sh rejects invalid timeout values before stopping the service" {
+    PG_DUMP_LOCK_WAIT_TIMEOUT=0 run "$PREPARE_SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"PG_DUMP_LOCK_WAIT_TIMEOUT"* ]]
+    ! grep -q "systemctl stop" "$CALLS_LOG"
+
+    PG_DUMP_TIMEOUT=0 run "$PREPARE_SCRIPT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"PG_DUMP_TIMEOUT"* ]]
+    ! grep -q "systemctl stop" "$CALLS_LOG"
+}
+
+@test "restic-prepare.sh terminates hung pg_dump, cleans .part, and restarts service" {
+    PG_DUMP_TIMEOUT=1 MOCK_PG_DUMP_SLEEP=5 run "$PREPARE_SCRIPT"
+    [ "$status" -eq 124 ]
+    [ ! -e "${DUMP_FILE}.part" ]
+    [ ! -e "$DUMP_FILE" ]
+
+    grep -Fxq "systemctl stop immich-server" "$CALLS_LOG"
+    grep -Fxq "systemctl start immich-server" "$CALLS_LOG"
 }
 
 @test "restic-prepare.sh cleans .part and restarts service when pg_dump fails" {
