@@ -152,6 +152,10 @@ pkgs.testers.runNixOSTest {
             "/srv/media/pool"
             "/srv/media/pool/documents/papers"
           ];
+          exclude = [
+            "/srv/media/pool/media"
+            "/srv/media/pool/keepers"
+          ];
           prepare.postgresql = false;
         };
       };
@@ -388,9 +392,9 @@ pkgs.testers.runNixOSTest {
         nas_live.succeed("zfs mount tank/photos")
 
         # This dataset is not in the configuration.
-        nas_live.succeed("zfs create tank/keepers && zfs unmount tank/keepers && mkdir -p /srv/media/pool/keepers")
-        assert_no_backup(*live, "tank/keepers is not mounted at /srv/media/pool/keepers")
-        nas_live.succeed("zfs mount tank/keepers")
+        nas_live.succeed("zfs create tank/archive && zfs unmount tank/archive && mkdir -p /srv/media/pool/archive")
+        assert_no_backup(*live, "tank/archive is not mounted at /srv/media/pool/archive")
+        nas_live.succeed("zfs mount tank/archive")
 
         # Replaceable media is not in the backup, so it must not stop the backup.
         nas_live.succeed("zfs unmount tank/media && systemctl start restic-backups-offsite.service")

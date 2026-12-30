@@ -69,17 +69,37 @@ let
     in
     builtins.any (suffix: normalized == suffix || lib.hasSuffix suffix normalized) forbiddenRoots;
 
+  isSameOrChild =
+    base: path:
+    let
+      normBase = lib.removeSuffix "/" base;
+      normPath = lib.removeSuffix "/" path;
+    in
+    normPath == normBase || lib.hasPrefix "${normBase}/" normPath;
+
+  isExcluded = target: excludes: builtins.any (ex: isSameOrChild ex target) excludes;
+
   includesDataset =
     dataset: job:
     let
       paths = job.paths or [ ];
+      excludes = job.exclude or [ ];
       datasetName = lib.removePrefix "${dataPoolName}/" dataset;
       roots = [
         defaultDataRoot
         cfg.prepare.stagingRoot
       ];
     in
-    builtins.any (root: builtins.any (path: overlaps "${root}/${datasetName}" path) paths) roots;
+    builtins.any (
+      root:
+      let
+        target = "${root}/${datasetName}";
+      in
+      builtins.any (
+        path:
+        overlaps target path && !(isSameOrChild path target && path != target && isExcluded target excludes)
+      ) paths
+    ) roots;
 
   isKeeperJob = name: name == "keepers" || lib.hasPrefix "keepers-" name;
 
