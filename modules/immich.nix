@@ -360,10 +360,7 @@ in
               REDIS_HOSTNAME = "immich-valkey";
               IMMICH_CONFIG_BACKUP_DATABASE_ENABLED = "false";
               IMMICH_MACHINE_LEARNING_ENABLED =
-                if cfg.machineLearning.enable || cfg.machineLearning.remoteUrl != null then
-                  "true"
-                else
-                  "false";
+                if cfg.machineLearning.enable || cfg.machineLearning.remoteUrl != null then "true" else "false";
             }
             // lib.optionalAttrs (cfg.machineLearning.remoteUrl != null) {
               IMMICH_MACHINE_LEARNING_URL = cfg.machineLearning.remoteUrl;
