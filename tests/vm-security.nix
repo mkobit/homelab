@@ -302,7 +302,10 @@ pkgs.testers.runNixOSTest {
         assert leaked_packets == 0, f"Expected 0 leaked WAN packets, observed {leaked_packets}"
 
     with subtest("BR-01, BR-02: host dhcpcd denies container veth and bridge interfaces"):
-        dhcpcd_conf = nas.succeed("cat /etc/dhcpcd.conf")
+        dhcpcd_conf_path = nas.succeed(
+            "systemctl show -p ExecStart --value dhcpcd.service | grep -oE '/nix/store/[^ ;]+dhcpcd[.]conf'"
+        ).strip()
+        dhcpcd_conf = nas.succeed(f"cat {dhcpcd_conf_path}")
         denied = set()
         for line in dhcpcd_conf.splitlines():
             if line.startswith("denyinterfaces "):

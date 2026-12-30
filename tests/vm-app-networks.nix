@@ -346,7 +346,10 @@ pkgs.testers.runNixOSTest {
         nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
 
     with subtest("BR-01, BR-02: host dhcpcd denies Podman veth and app bridge interfaces"):
-        dhcpcd_conf = nas.succeed("cat /etc/dhcpcd.conf")
+        dhcpcd_conf_path = nas.succeed(
+            "systemctl show -p ExecStart --value dhcpcd.service | grep -oE '/nix/store/[^ ;]+dhcpcd[.]conf'"
+        ).strip()
+        dhcpcd_conf = nas.succeed(f"cat {dhcpcd_conf_path}")
         denied = set()
         for line in dhcpcd_conf.splitlines():
             if line.startswith("denyinterfaces "):
