@@ -325,7 +325,10 @@ pkgs.testers.runNixOSTest {
       with subtest("Full stack boots with no failed units or systemd ordering cycles"):
           for unit in boot_watched_units:
               nas.wait_for_unit(unit, timeout=180)
-          nas.wait_for_unit("homelab-alerting-check.service")
+          assert (
+              nas.succeed("systemctl show -p Result --value homelab-alerting-check.service").strip()
+              == "success"
+          )
           nas.wait_for_unit("tailscaled.service")
           nas.wait_for_unit("jellyfin-lan.socket")
           failed = nas.succeed("systemctl list-units --failed --plain --no-legend").strip()
