@@ -317,7 +317,10 @@ pkgs.testers.runNixOSTest {
         nas.wait_for_unit("qbt-control-proxy.socket")
 
     with subtest("torrentStack systemd unit wiring"):
-        for unit, memory in [("podman-qbittorrent.service", "2g"), ("podman-prowlarr.service", "1g")]:
+        for unit, memory, uid in [
+            ("podman-qbittorrent.service", "2g", "2108"),
+            ("podman-prowlarr.service", "1g", "2106"),
+        ]:
             binds_to = nas.succeed(f"systemctl show -p BindsTo --value {unit}").strip()
             assert "wg-netns.service" in binds_to, (
                 f"Expected wg-netns.service in {unit} BindsTo, got: {binds_to!r}"
@@ -332,7 +335,7 @@ pkgs.testers.runNixOSTest {
                 f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit} ({exec_path})"
             )
             for limit in [
-                "--user=1000:1000",
+                f"--user={uid}:{uid}",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
                 "--read-only",

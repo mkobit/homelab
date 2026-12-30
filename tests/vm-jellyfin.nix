@@ -211,7 +211,8 @@ pkgs.testers.runNixOSTest {
       assert set(re.findall(r"--group-add=[0-9]+", jellyfin_unit)) == {
           "--group-add=611",
           "--group-add=612",
-      }, "Expected host render and video supplementary GIDs"
+          "--group-add=2100",
+      }, "Expected host render, video, and shared media supplementary GIDs"
       nas.succeed("stat -c '%u:%g' /var/lib/jellyfin/config | grep -qx '2001:2002'")
       nas.succeed("stat -c '%u:%g' '/var/lib/jellyfin/transcode %n cache' | grep -qx '2001:2002'")
 
