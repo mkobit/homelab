@@ -134,7 +134,9 @@ let
   enabledSidecars = lib.filterAttrs (_: svc: svc.enable && svc.tailscaleSidecar.enable) allServices;
   mkConfigDirRule =
     name:
-    "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${toString allServices.${name}.pgid} -";
+    "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${
+      toString allServices.${name}.pgid
+    } -";
   prowlarrLimits = linuxserver.limits (ownerOf cfg.prowlarr);
 
   allEnvFiles = lib.concatLists (
