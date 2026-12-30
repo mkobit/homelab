@@ -91,7 +91,7 @@ Record an optional Phase 2/3 Smart Home Coordinator note in the [hardware worksh
 
 ## Integration boundaries with ADR 0007 (alerting) and ADR 0008 (observability)
 
-- **Boundary with [ADR 0007](0007-alerting-and-notifications.md) (alerting)**: Host/NAS failure push alerts (`OnFailure=`, ZFS ZED, `smartd`, UPS, backup DMS) stay strictly in `homelab-notify` -> `ntfy.sh` + Healthchecks.io DMS with zero container dependencies.
+- **Boundary with [ADR 0007](0007-alerting-and-notifications.md) (alerting)**: Host/NAS failure push alerts (`OnFailure=`, ZFS ZED, `smartd`, UPS, backup DMS) stay strictly in `homelab-notify` -> `ntfy.sh` (including scheduled backup DMS) with zero container dependencies.
   Home Assistant handles home/IoT alerts only (Companion App push or a separate HA-only `ntfy` secret).
   Gate `"podman-home-assistant"` and `"tailscale-sidecar-home-assistant-key-expiry-check"` into `homelab.alerting.watchedUnits` when `config.homelab.homeAssistant.enable or false`.
 - **Boundary with [ADR 0008](0008-observability-and-logging.md) (observability)**: Do not scrape `/api/prometheus` into VictoriaMetrics in v1 (avoids high-cardinality IoT metrics in the `512M`-capped TSDB, NVMe writes, and token sharing), and do not run Glances or ZFS/SMART monitoring inside Home Assistant.
