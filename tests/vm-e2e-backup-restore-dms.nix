@@ -211,6 +211,14 @@ pkgs.testers.runNixOSTest {
     with subtest("BR-04: sanoid creates snapshots across configured dataset tiers"):
         nas.succeed("systemctl start sanoid.service")
         snapshots = nas.succeed("zfs list -H -t snapshot -o name")
+        if not snapshots.strip():
+            sanoid_log = nas.succeed("journalctl -u sanoid.service --no-pager")
+            sanoid_unit = nas.succeed("systemctl cat sanoid.service")
+            sanoid_conf = nas.succeed("cat /etc/sanoid/sanoid.conf")
+            raise AssertionError(
+                f"sanoid created no snapshots.\n--- log ---\n{sanoid_log}\n"
+                f"--- unit ---\n{sanoid_unit}\n--- conf ---\n{sanoid_conf}"
+            )
         for dataset in ("photos", "music", "documents", "media", "keepers"):
             assert f"tank/{dataset}@autosnap_" in snapshots, (
                 f"Expected sanoid snapshot for tank/{dataset}, got:\n{snapshots}"
