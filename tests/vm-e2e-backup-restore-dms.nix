@@ -163,21 +163,36 @@ pkgs.testers.runNixOSTest {
         ];
       };
 
-      systemd.services.mock-ntfy = {
-        description = "Mock ntfy HTTP server for e2e DMS test";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          RuntimeDirectory = "mock";
-          ExecStart = "${pkgs.python3}/bin/python3 ${mockNtfyServer}";
-        };
-      };
+      systemd = {
+        timers =
+          lib.genAttrs
+            [
+              "restic-backups-offsite"
+              "sanoid"
+              "sanoid-snapshot-check"
+            ]
+            (_: {
+              wantedBy = lib.mkForce [ ];
+            });
 
-      systemd.services.immich-server = {
-        description = "Dummy immich-server service for e2e backup test";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "simple";
-          ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+        services = {
+          mock-ntfy = {
+            description = "Mock ntfy HTTP server for e2e DMS test";
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              RuntimeDirectory = "mock";
+              ExecStart = "${pkgs.python3}/bin/python3 ${mockNtfyServer}";
+            };
+          };
+
+          immich-server = {
+            description = "Dummy immich-server service for e2e backup test";
+            wantedBy = [ "multi-user.target" ];
+            serviceConfig = {
+              Type = "simple";
+              ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
+            };
+          };
         };
       };
 
@@ -209,20 +224,9 @@ pkgs.testers.runNixOSTest {
         nas.succeed("printf 'keeper-video\n' > /tank/keepers/rare.mkv")
 
     with subtest("BR-04: sanoid creates snapshots across configured dataset tiers"):
+        nas.succeed("rm -f /var/cache/sanoid/*")
         nas.succeed("systemctl start sanoid.service")
         snapshots = nas.succeed("zfs list -H -t snapshot -o name")
-        if not snapshots.strip():
-            sanoid_log = nas.succeed("journalctl -u sanoid.service --no-pager")
-            zfs_allow = nas.succeed("zfs allow tank/photos")
-            sanoid_users = nas.succeed("getent passwd sanoid || echo no-sanoid-user")
-            sanoid_manual = nas.succeed(
-                "${pkgs.sanoid}/bin/sanoid --take-snapshots --debug --configdir /etc/sanoid 2>&1 || true"
-            )
-            raise AssertionError(
-                f"sanoid created no snapshots.\n--- log ---\n{sanoid_log}\n"
-                f"--- allow ---\n{zfs_allow}\n--- user ---\n{sanoid_users}\n"
-                f"--- manual ---\n{sanoid_manual}"
-            )
         for dataset in ("photos", "music", "documents", "media", "keepers"):
             assert f"tank/{dataset}@autosnap_" in snapshots, (
                 f"Expected sanoid snapshot for tank/{dataset}, got:\n{snapshots}"
