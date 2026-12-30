@@ -46,6 +46,6 @@ Tag each issue with one or more coarse domain labels:
 Reusable workflows live in `.beads/formulas/*.formula.toml`:
 
 - `egm-decision`: Run multi-perspective critique (`spike`) -> write ADR in `docs/design/` (`task`) -> `human` approval (`gate`).
-- `add-service`: Implement service with storage and backup wiring (`agent-ready`) -> configure secrets and live deploy (`human` `gate`).
+- `add-service`: Review the threats (`agent-ready`) -> implement service with storage and backup wiring (`agent-ready`) -> configure secrets and live deploy (`human` `gate`).
 - `restore-drill`: Run periodic `BR-07` restore checks and record evidence.
 - `hardware-price-check`: Check current prices and stock against [docs/hardware-worksheet.md](hardware-worksheet.md).

@@ -12,11 +12,19 @@ description = "Coarse subsystem label (e.g., media, net, storage, backups, sec, 
 required = true
 
 [[steps]]
+id = "threat-review"
+title = "Review the threats of {{service}}"
+type = "task"
+labels = ["agent-ready", "sec", "net", "{{domain_label}}"]
+description = "Before implementation, answer the questions in docs/design/0016-app-network-isolation.md, section 'Threat review for each app', and add the row of {{service}} to its table. Scan the pinned image and read the advisories of the project. Assume that an attacker controls {{service}}: list the apps, internet addresses, shared folders, secrets and host resources that it can use. For each open problem, fix it, accept it with a reason, or keep the service off."
+
+[[steps]]
 id = "implement-service"
 title = "Implement {{service}} with storage and backup wiring"
 type = "task"
+needs = ["threat-review"]
 labels = ["agent-ready", "iac", "storage", "backups", "{{domain_label}}"]
-description = "Author pinned NixOS/OCI module for {{service}}, wire NVMe/ZFS dataset paths without hardcoded disk IDs or copies=2 on a 2-drive mirror, enforce BR-01 (no 0.0.0.0 bind) and BR-02 (VPN isolation if applicable), and include durable DB dumps and app state in sanoid and offsite restic backups (BR-05, BR-06) while excluding replaceable caches."
+description = "Author pinned NixOS/OCI module for {{service}}, wire NVMe/ZFS dataset paths without hardcoded disk IDs or copies=2 on a 2-drive mirror, enforce BR-01 (no 0.0.0.0 bind) and BR-02 (VPN isolation if applicable), and include durable DB dumps and app state in sanoid and offsite restic backups (BR-05, BR-06) while excluding replaceable caches. Give the service its own network in homelab.appNetworks.apps, add only the paths from the threat review, and prove the closed paths in a VM test."
 
 [[steps]]
 id = "secrets-and-deploy"

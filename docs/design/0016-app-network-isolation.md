@@ -116,6 +116,35 @@ Bazarr --> its own gateway:7878 --> systemd proxy --> 127.0.0.1:7878 --> Radarr
 
 The proxy hides the source address, so each destination sees only its own gateway. That address is private, so an app that trusts local addresses would not ask for a password. Thus each destination must always require sign-in (`AUTH__REQUIRED=Enabled` for Prowlarr and the managers). If one app is compromised, it can still attack the listed ports, and it can use the API keys that it holds.
 
+## Threat review for each app
+
+Do this review before you add an app, a path, a shared folder, or internet access. Assume that an attacker controls the app. Then answer these questions, and add or change the row of the app in the table:
+
+1. **Known problems:** what does the [image scan](0013-supply-chain-security.md#vulnerability-scanning-trivy-advisory-mode) find in the pinned image? Which advisories does the project publish, and does the pinned version have the fixes?
+2. **Way in:** who can open the app, and what content from strangers does it read?
+3. **Way out:** which apps, which internet addresses, and which DNS server can it open?
+4. **Shared folders:** which folders can it write, and which other apps read them? A shared folder connects two apps, and the firewall cannot see it.
+5. **Secrets:** which keys does it hold, and what do they permit in other apps?
+6. **Container:** does it run as root, or with capabilities or devices that it does not need?
+
+Give each open problem one result: fix it, accept it with a reason, or keep the app off. Each closed path needs a VM test.
+
+| App | Content from strangers | Can open | If an attacker controls it | Open problems |
+| :--- | :--- | :--- | :--- | :--- |
+| Radarr, Sonarr, Lidarr | Search results, metadata, downloaded files | Prowlarr, qBittorrent, HTTPS | Change or delete its own library and, by default, the downloads. Use the keys of Prowlarr and qBittorrent. | Old images until PR #86 (`homelab-71b`). No capability limits (`homelab-9dn`). Proposed: keep Lidarr off until its .NET fixes arrive. |
+| Prowlarr | Search results | Radarr, Sonarr, Lidarr, HTTPS | Send bad search results to the managers. Use their keys, and thus change their libraries. | The same image and capability problems |
+| qBittorrent | Peers and downloaded files | Internet, only through the VPN | Change all downloads, which the managers then import | No capability limits (`homelab-9dn`) |
+| Bazarr | Subtitle files | Radarr, Sonarr, HTTPS | Change or delete movies and TV. Use the keys of Radarr and Sonarr. | Three medium advisories without a stable fix in 1.6.3. Write access to the video folders (`homelab-rw8.24`). Proposed: keep it off until the next stable version. |
+| Jellyfin | All media files and subtitles, metadata | HTTPS | Read all libraries. Change its accounts and history. It cannot change media. | No capability limits. With hardware transcoding, it can use the graphics device. |
+| Navidrome | Music files | Nothing | Read the music. Change its accounts and playlists. | None known |
+
+Limits that apply to all apps:
+
+- **HTTPS out is a way to send data out.** The firewall cannot limit it to named sites, because their addresses change. Give an app internet access only if it needs it.
+- **DNS is also a way to send data out**, for each app that has internet access.
+- **All containers share the kernel of the host.** A kernel problem can break the isolation, so host updates are part of the protection.
+- **Host processes can open all web UIs on loopback.** Thus each app must require sign-in.
+
 ## How to verify
 
 Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real networks:
