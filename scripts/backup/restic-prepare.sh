@@ -56,6 +56,9 @@ cleanup_and_restart() {
 }
 
 main() {
+    # Dumps contain credential hashes; restrict new files even outside the systemd unit.
+    umask 077
+
     if [[ -n "$DB_CONTAINER" ]]; then
         require_cmd "$PODMAN_BIN"
     else
