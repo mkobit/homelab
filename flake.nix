@@ -317,6 +317,11 @@
           backupsModule = ./modules/backups.nix;
           navidromeModule = ./modules/navidrome.nix;
         };
+
+        vm-full-stack = import ./tests/vm-full-stack.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+        };
       };
     };
 }
