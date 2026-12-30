@@ -384,7 +384,7 @@ pkgs.testers.runNixOSTest {
           nas_pool.succeed("systemctl start torrent-stack-media-dirs.service")
           for subdir in ("downloads", "movies", "tv", "music"):
               nas_pool.succeed(f"test -d /tank/media/{subdir}")
-              nas_pool.succeed(f"stat -c '%a %u:%g' /tank/media/{subdir} | grep -qx '2770 root:2100'")
+              nas_pool.succeed(f"stat -c '%a %u:%g' /tank/media/{subdir} | grep -qx '2770 0:2100'")
 
           # Existing directories keep their ownership and mode.
           nas_pool.succeed("chmod 0770 /tank/media/movies && chown 2001:2002 /tank/media/movies")
