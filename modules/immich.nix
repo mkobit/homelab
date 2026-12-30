@@ -248,17 +248,31 @@ in
       }
     ];
 
-    homelab.firewall = {
-      httpsBridges = lib.optional cfg.allowInternet uiBridge;
-      isolatedBridges = [ internalBridge.interface ] ++ lib.optional (!cfg.allowInternet) uiBridge.interface;
-    };
+    homelab = {
+      firewall = {
+        httpsBridges = lib.optional cfg.allowInternet uiBridge;
+        isolatedBridges = [
+          internalBridge.interface
+        ]
+        ++ lib.optional (!cfg.allowInternet) uiBridge.interface;
+      };
 
-    homelab.backups.prepare = {
-      postgresql = lib.mkDefault true;
-      appService = lib.mkDefault "podman-immich-server";
-      dbContainer = lib.mkDefault "immich-postgres";
-      dbName = lib.mkDefault cfg.postgres.dbName;
-      dbUser = lib.mkDefault cfg.postgres.dbUser;
+      backups.prepare = {
+        postgresql = lib.mkDefault true;
+        appService = lib.mkDefault "podman-immich-server";
+        dbContainer = lib.mkDefault "immich-postgres";
+        dbName = lib.mkDefault cfg.postgres.dbName;
+        dbUser = lib.mkDefault cfg.postgres.dbUser;
+      };
+
+      tailscaleSidecars = lib.mkIf cfg.tailscaleSidecar.enable {
+        immich = {
+          enable = true;
+          upstreamHost = "127.0.0.1";
+          upstreamPort = cfg.port;
+          inherit (cfg.tailscaleSidecar) hostname tags authKeyFile;
+        };
+      };
     };
 
     environment.etc = {
@@ -416,15 +430,6 @@ in
             ];
           };
         };
-      };
-    };
-
-    homelab.tailscaleSidecars = lib.mkIf cfg.tailscaleSidecar.enable {
-      immich = {
-        enable = true;
-        upstreamHost = "127.0.0.1";
-        upstreamPort = cfg.port;
-        inherit (cfg.tailscaleSidecar) hostname tags authKeyFile;
       };
     };
   };
