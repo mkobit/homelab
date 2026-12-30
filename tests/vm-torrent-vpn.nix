@@ -476,6 +476,7 @@ pkgs.testers.runNixOSTest {
         nas.wait_for_unit("qbt-control-proxy.socket")
         nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
         nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
 
     with subtest("The control listeners are closed while the firewall is not loaded"):
         # The proxy is active after the connection above, and it also holds the listening socket.
