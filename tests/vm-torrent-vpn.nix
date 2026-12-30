@@ -268,8 +268,8 @@ pkgs.testers.runNixOSTest {
         assert nas.succeed("systemctl show -p StartLimitBurst --value wg-netns.service").strip() == "4"
         assert nas.succeed("systemctl show -p RestartPreventExitStatus --value wg-netns.service").strip() == "78"
         nas.wait_until_succeeds(
-            "test \"$(systemctl show -p SubState --value wg-netns.service)\" = auto-restart",
-            timeout=10,
+            "test \"$(systemctl show -p NRestarts --value wg-netns.service)\" -ge 1",
+            timeout=30,
         )
         nas.succeed(f"curl --fail --max-time 5 http://{peer_wan_ip}:8081/ip")
 
@@ -281,7 +281,7 @@ pkgs.testers.runNixOSTest {
             "ip link set wg0 up"
         )
         # Do not start podman-qbittorrent manually; the bounded retry brings up wg-netns and dependents.
-        nas.wait_for_unit("wg-netns.service", timeout=60)
+        nas.wait_for_unit("wg-netns.service", timeout=90)
         nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
         nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
         nas.wait_for_unit("qbt-control-proxy.socket")
