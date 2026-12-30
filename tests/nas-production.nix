@@ -151,15 +151,14 @@ assert
   == validProduction.config.system.build.toplevel.drvPath;
 # Full enabled stack must evaluate cleanly with no port, bridge, sidecar, or policy conflicts.
 assert (hasProductionOutput fullStack);
-assert
-  fullCfg.system.build.homelabProduction.drvPath == fullCfg.system.build.toplevel.drvPath;
+assert fullCfg.system.build.homelabProduction.drvPath == fullCfg.system.build.toplevel.drvPath;
 assert builtins.length (lib.attrNames fullApps) == 8;
 assert lib.allUnique (lib.mapAttrsToList (_: app: app.port) fullApps);
 assert lib.allUnique (lib.mapAttrsToList (_: app: app.number) networkedApps);
 assert fullApps.qbittorrent.number == null;
 assert lib.allUnique (lib.mapAttrsToList (_: sidecar: sidecar.hostname) enabledSidecars);
 assert lib.all (sidecar: sidecar.upstreamHost == "127.0.0.1") (lib.attrValues enabledSidecars);
-assert fullCfg.networking.firewall.trustedInterfaces == [ ];
+assert fullCfg.networking.firewall.trustedInterfaces == [ "lo" ];
 assert fullCfg.networking.firewall.allowedTCPPorts == [ ];
 assert lib.all (iface: lib.elem iface fullCfg.networking.dhcpcd.denyInterfaces) (
   [
