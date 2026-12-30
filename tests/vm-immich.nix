@@ -83,7 +83,9 @@ pkgs.testers.runNixOSTest {
         homelab = {
           immich = {
             enable = true;
-            environmentFiles = [ "/run/secrets/immich-env" ];
+            server.environmentFiles = [ "/run/secrets/immich-server-env" ];
+            postgres.environmentFiles = [ "/run/secrets/immich-postgres-env" ];
+            tailscaleSidecar.enable = true;
             vaapi.enable = true;
           };
           backups = {
@@ -109,9 +111,15 @@ pkgs.testers.runNixOSTest {
         ];
       };
 
-    nas_disabled = {
+    nas_disabled = { config, ... }: {
       imports = baseModules;
       homelab.backups.enable = false;
+      assertions = [
+        {
+          assertion = !config.homelab.immich.tailscaleSidecar.enable;
+          message = "homelab.immich.tailscaleSidecar.enable must default to false until admin setup completes";
+        }
+      ];
     };
   };
 
@@ -172,25 +180,30 @@ pkgs.testers.runNixOSTest {
         serve_exec = unit_script("tailscale-sidecar-immich-serve.service")
         assert "127.0.0.1:2283" in serve_exec
 
-    with subtest("BR-03: ConditionPathExists guards secret-consuming units and no secret leaks"):
-        nas.succeed("mkdir -p /run/secrets && printf 'IMMICH_TEST_ENV=%s\\n' '${secretMarker}' > /run/secrets/immich-env && chmod 0600 /run/secrets/immich-env")
-        for unit in ("podman-immich-server.service", "podman-immich-postgres.service"):
-            unit_cfg = nas.succeed(f"systemctl cat {unit}")
-            assert "ConditionPathExists=/run/secrets/immich-env" in unit_cfg, f"{unit} must guard on /run/secrets/immich-env"
+    with subtest("BR-03: ConditionPathExists guards split secret files and no secret leaks"):
+        nas.succeed("mkdir -p /run/secrets && printf 'IMMICH_TEST_ENV=%s\\n' '${secretMarker}' > /run/secrets/immich-server-env && chmod 0600 /run/secrets/immich-server-env")
+        nas.succeed("printf 'IMMICH_TEST_ENV=%s\\n' '${secretMarker}' > /run/secrets/immich-postgres-env && chmod 0600 /run/secrets/immich-postgres-env")
+        server_cfg = nas.succeed("systemctl cat podman-immich-server.service")
+        postgres_cfg = nas.succeed("systemctl cat podman-immich-postgres.service")
+        assert "ConditionPathExists=/run/secrets/immich-server-env" in server_cfg
+        assert "immich-postgres-env" not in server_cfg
+        assert "ConditionPathExists=/run/secrets/immich-postgres-env" in postgres_cfg
+        assert "immich-server-env" not in postgres_cfg
         nas.fail("grep -rq '${secretMarker}' /etc/systemd/system/")
         nas.fail("journalctl | grep -q '${secretMarker}'")
 
-    with subtest("BR-05: .nobackup sentinels exist only in cache/DB/internal backup dirs"):
+    with subtest("BR-05: NVMe .nobackup sentinels exist at boot; ZFS upload/backups is not in tmpfiles"):
         for path in (
             "/var/lib/immich/postgres/.nobackup",
             "/var/lib/immich/valkey/.nobackup",
             "/var/lib/immich/ml-cache/.nobackup",
             "/var/lib/immich/thumbs/.nobackup",
             "/var/lib/immich/encoded-video/.nobackup",
-            "/tank/photos/upload/backups/.nobackup",
         ):
             nas.succeed(f"test -f {path}")
         nas.fail("test -e /tank/photos/.nobackup")
+        nas.fail("test -e /tank/photos/upload/backups/.nobackup")
+        assert "--read-only" in server_script and "--read-only" in valkey_script
 
     with subtest("BR-04, BR-05: containerized pg_dump -Fc hook runs via podman exec and verifies restore"):
         nas.succeed("mkdir -p /var/backups/db /tmp/mock-bin")

@@ -18,22 +18,25 @@ let
     else
       "/${config.homelab.storage.dataPoolName or "tank"}";
 
+  uiNetworkNumber = 108;
+  internalNetworkNumber = 200;
+
   uiNetworkName = "immich-ui";
   uiBridge = {
     interface = "br-immich";
-    subnet = "10.89.104.0/29";
-    gateway = "10.89.104.1";
+    subnet = "10.89.${toString uiNetworkNumber}.0/29";
+    gateway = "10.89.${toString uiNetworkNumber}.1";
   };
 
   internalNetworkName = "immich-internal";
   internalBridge = {
     interface = "br-immich-int";
-    subnet = "10.89.200.0/29";
-    gateway = "10.89.200.1";
+    subnet = "10.89.${toString internalNetworkNumber}.0/29";
+    gateway = "10.89.${toString internalNetworkNumber}.1";
   };
-  postgresIp = "10.89.200.2";
-  valkeyIp = "10.89.200.3";
-  mlIp = "10.89.200.4";
+  postgresIp = "10.89.${toString internalNetworkNumber}.2";
+  valkeyIp = "10.89.${toString internalNetworkNumber}.3";
+  mlIp = "10.89.${toString internalNetworkNumber}.4";
 
   uiNetworkFile = (pkgs.formats.json { }).generate "${uiNetworkName}.json" {
     name = uiNetworkName;
@@ -62,21 +65,51 @@ let
     ipam_options.driver = "host-local";
   };
 
+  serverEnvFiles =
+    if cfg.server.environmentFiles != [ ] then cfg.server.environmentFiles else cfg.environmentFiles;
+  postgresEnvFiles =
+    if cfg.postgres.environmentFiles != [ ] then
+      cfg.postgres.environmentFiles
+    else
+      cfg.environmentFiles;
+
   secretFiles =
     cfg.environmentFiles
+    ++ cfg.server.environmentFiles
+    ++ cfg.postgres.environmentFiles
     ++ lib.optional (cfg.tailscaleSidecar.authKeyFile != null) cfg.tailscaleSidecar.authKeyFile;
 
-  noBackupDirs = [
+  # Only NVMe state directories belong in systemd-tmpfiles (runs before zfs-mount.service).
+  nvmeNoBackupDirs = [
     "${cfg.stateDir}/postgres"
     "${cfg.stateDir}/valkey"
     "${cfg.stateDir}/ml-cache"
     "${cfg.stateDir}/thumbs"
     "${cfg.stateDir}/encoded-video"
-    "${cfg.uploadLocation}/upload/backups"
   ];
 
+  # Created only after the data pool is mounted so rootfs never masks the ZFS mountpoint (BR-04/BR-05).
+  backupDirScript = pkgs.writeShellApplication {
+    name = "immich-upload-backups-dir";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.util-linux
+    ];
+    text = ''
+      if ${lib.boolToString (lib.hasPrefix "${defaultDataRoot}/" "${cfg.uploadLocation}/")}; then
+        if ! mountpoint -q -- ${lib.escapeShellArg defaultDataRoot}; then
+          echo "ERROR: ${defaultDataRoot} is not mounted. Refusing to create ${cfg.uploadLocation}/upload/backups." >&2
+          exit 1
+        fi
+      fi
+      install -d -m 0750 -o root -g root -- ${lib.escapeShellArg "${cfg.uploadLocation}/upload/backups"}
+      install -m 0644 -o root -g root /dev/null ${lib.escapeShellArg "${cfg.uploadLocation}/upload/backups/.nobackup"}
+    '';
+  };
+
   uiIsolated = lib.optional (!cfg.allowInternet) uiBridge.interface;
-  conditionFiles = lib.mkIf (cfg.environmentFiles != [ ]) cfg.environmentFiles;
+  serverConditionFiles = lib.mkIf (serverEnvFiles != [ ]) serverEnvFiles;
+  postgresConditionFiles = lib.mkIf (postgresEnvFiles != [ ]) postgresEnvFiles;
   localMlOnly = cfg.machineLearning.remoteUrl == null && cfg.machineLearning.enable;
   serverAutoStart = config.virtualisation.oci-containers.containers.immich-server.autoStart;
 in
@@ -138,6 +171,12 @@ in
         default = ociImage.catalog."immich-server";
         description = "Pinned OCI container image for Immich server (never :latest).";
       };
+
+      environmentFiles = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Runtime environment files for immich-server only (for example DB_PASSWORD, without POSTGRES_PASSWORD; never /nix/store per BR-03).";
+      };
     };
 
     postgres = {
@@ -145,6 +184,12 @@ in
         type = ociImage.imageType;
         default = ociImage.catalog."immich-postgres";
         description = "Pinned VectorChord PostgreSQL OCI image for Immich (never :latest).";
+      };
+
+      environmentFiles = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Runtime environment files for immich-postgres only (for example POSTGRES_PASSWORD; never /nix/store per BR-03).";
       };
 
       dbName = lib.mkOption {
@@ -203,8 +248,8 @@ in
     tailscaleSidecar = {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        description = "Expose Immich over Tailscale HTTPS via homelab.tailscaleSidecars.immich.";
+        default = false;
+        description = "Expose Immich over Tailscale HTTPS via homelab.tailscaleSidecars.immich. Keep false until initial admin setup completes so the first-visitor admin wizard is not exposed to group:family.";
       };
 
       hostname = lib.mkOption {
@@ -253,6 +298,13 @@ in
         assertion = !cfg.vaapi.enable || (render.gid != null && video.gid != null);
         message = "Immich VA-API requires fixed GIDs for the NixOS render and video groups.";
       }
+      {
+        assertion =
+          !(lib.any (app: app.number == uiNetworkNumber || app.number == internalNetworkNumber) (
+            lib.attrValues config.homelab.appNetworks.apps
+          ));
+        message = "Immich bridge subnets must not collide with homelab.appNetworks.apps (ADR 0016).";
+      }
     ];
 
     homelab = {
@@ -286,27 +338,32 @@ in
 
     systemd = {
       tmpfiles.rules =
-        map (dir: "d ${dir} 0750 root root -") noBackupDirs
-        ++ map (dir: "f ${dir}/.nobackup 0644 root root -") noBackupDirs;
+        map (dir: "d ${dir} 0750 root root -") nvmeNoBackupDirs
+        ++ map (dir: "f ${dir}/.nobackup 0644 root root -") nvmeNoBackupDirs;
 
       services = {
         podman-immich-server = {
           bindsTo = [ "nftables.service" ];
-          after = [ "nftables.service" ];
+          after = [
+            "nftables.service"
+          ]
+          ++ lib.optional (config.boot.zfs.enabled or false) "zfs-mount.service";
+          wants = lib.optional (config.boot.zfs.enabled or false) "zfs-mount.service";
           wantedBy = lib.optional serverAutoStart "nftables.service";
           restartTriggers = [
             uiNetworkFile
             internalNetworkFile
           ];
-          unitConfig.ConditionPathExists = conditionFiles;
+          unitConfig.ConditionPathExists = serverConditionFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${uiNetworkName}.json /etc/static/containers/networks/${internalNetworkName}.json"
+            (lib.getExe backupDirScript)
           ];
         };
 
         podman-immich-postgres = {
           restartTriggers = [ internalNetworkFile ];
-          unitConfig.ConditionPathExists = conditionFiles;
+          unitConfig.ConditionPathExists = postgresConditionFiles;
           serviceConfig.ExecStartPre = lib.mkBefore [
             "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks /etc/static/containers/networks/${internalNetworkName}.json"
           ];
@@ -335,7 +392,7 @@ in
         containers = {
           immich-server = {
             inherit (cfg.server) image;
-            inherit (cfg) environmentFiles;
+            environmentFiles = serverEnvFiles;
             ports = [ "127.0.0.1:${toString cfg.port}:2283" ];
             networks = [
               uiNetworkName
@@ -374,6 +431,8 @@ in
             extraOptions = [
               "--cap-drop=ALL"
               "--security-opt=no-new-privileges"
+              "--read-only"
+              "--tmpfs=/tmp"
               "--memory=2g"
               "--add-host=immich-postgres:${postgresIp}"
               "--add-host=immich-valkey:${valkeyIp}"
@@ -388,7 +447,7 @@ in
 
           immich-postgres = {
             inherit (cfg.postgres) image;
-            inherit (cfg) environmentFiles;
+            environmentFiles = postgresEnvFiles;
             networks = [ internalNetworkName ];
             volumes = [ "${cfg.stateDir}/postgres:/var/lib/postgresql/data" ];
             environment = {
@@ -416,6 +475,8 @@ in
             extraOptions = [
               "--cap-drop=ALL"
               "--security-opt=no-new-privileges"
+              "--read-only"
+              "--tmpfs=/tmp"
               "--memory=256m"
               "--ip=${valkeyIp}"
             ];
@@ -429,6 +490,8 @@ in
             extraOptions = [
               "--cap-drop=ALL"
               "--security-opt=no-new-privileges"
+              "--read-only"
+              "--tmpfs=/tmp"
               "--memory=2g"
               "--ip=${mlIp}"
             ];
