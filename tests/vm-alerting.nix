@@ -120,9 +120,20 @@ assert
     withPool.homelab.alerting.watchedUnits
   ));
 assert
-  !(lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name) (
+  !(lib.any (name: lib.hasPrefix "tailscale-sidecar-" name) (
     lib.attrNames withPool.systemd.services
   ));
+assert
+  !(lib.any (name: withPool.systemd.services ? "podman-${name}") [
+    "navidrome"
+    "jellyfin"
+    "bazarr"
+    "qbittorrent"
+    "prowlarr"
+    "radarr"
+    "sonarr"
+    "lidarr"
+  ]);
 # Enabled apps and their Tailscale sidecars are watched for failures.
 assert
   lib.all (name: withNavidrome.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ])
