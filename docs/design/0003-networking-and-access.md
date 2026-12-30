@@ -2,7 +2,7 @@
 
 Status: **Accepted** (`homelab-xf8.3`)
 
-> [ADR 0005](0005-network-security-verification.md) defines the access zones and supersedes the torrent control-plane guidance below.
+> [ADR 0005](0005-network-security-verification.md) defines the access zones and supersedes earlier `gluetun` / loopback control-plane notes.
 
 ## Context
 
@@ -95,13 +95,7 @@ Torrent traffic must never share the host's home IP or leak onto the LAN, while 
 
 ### Architecture
 
-- **Isolated network namespace**: Run the torrent client (e.g. qBittorrent) attached to a dedicated `gluetun` WireGuard container (`network_mode: service:gluetun`) or a dedicated NixOS kernel network namespace (`NetworkNamespacePath=`).
-  - Only `lo` and the WireGuard tunnel (`tun0` / `wg0`) exist inside that namespace; there is no direct route to `eth0` or the home Eero LAN.
-- **Hard killswitch (defense in depth)**:
-  1. Disable IPv6 inside the VPN namespace to prevent IPv6 SLAAC leaks.
-  2. Route DNS strictly through the VPN provider's DNS inside the namespace (block `127.0.0.11` / host DNS leaks).
-  3. Add host `nftables` `forward` rules dropping any non-tunnel egress from the VPN container/namespace subnet, so even a container firewall failure cannot leak packets out of `eth0`.
-  4. Couple torrent container startup to `gluetun` health (`service_healthy`) so a VPN container restart does not leave the torrent client running without a tunnel.
-- **Control-plane access (`*arr` -> torrent client)**: Media managers (e.g. Sonarr/Radarr) reach the torrent client's WebUI API only over `127.0.0.1` (mapped on the `gluetun` pod) or an internal loopback bridge, never exposed to LAN or Tailscale `group:family`.
-- **Automated leak check**: Periodically verify the torrent namespace's external IP differs from the host's ISP IP before downloads run.
+- **Isolated network namespace**: Run the torrent client (qBittorrent) in a dedicated kernel network namespace (`netns@vpn`, managed by `wg-netns.service`) with only `lo` and `wg0`. [ADR 0005](0005-network-security-verification.md#torrent-vpn-isolation-and-killswitch-br-02) owns the killswitch, IPv6, DNS, and `BindsTo=` requirements.
+- **Control-plane access (`*arr` -> torrent client)**: Media managers reach qBittorrent through host loopback TCP bridges and per-app isolated networks ([ADR 0014](0014-torrent-control-plane-tcp-bridge.md), [ADR 0016](0016-app-network-isolation.md)), never over LAN or Tailscale `group:family`.
+- **Automated leak check**: Periodically verify the torrent namespace's external IP differs from the host's ISP IP while the VPN is active.
 - **Accepted decision (`*arr` stack, `homelab-h89.1`, updated by the owner on 2026-12-25 in `homelab-rw8.20`)**: Run `Prowlarr` outside the VPN by default. Set `homelab.torrentStack.prowlarr.useVpnNamespace = true` to move it into the VPN namespace. The owner accepts that the internet provider can see which search sites `Prowlarr` contacts. Torrent traffic always stays in the VPN (`BR-02`). Each service has its own `enable` option, and access through Tailscale is for `autogroup:admin` only. [ADR 0005](0005-network-security-verification.md#control-plane-isolation-for-arr-and-prowlarr) gives the network limits and their present state.

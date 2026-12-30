@@ -1,12 +1,12 @@
 # ADR 0005: Network security verification and hardening
 
-Status: **Accepted** (`homelab-6ws.4`, resolved via EGM review)
+Status: **Accepted** (`homelab-6ws.4`)
 
 ## Context and scope
 
 [ADR 0003](0003-networking-and-access.md) sets the network architecture for Tailscale remote access (`BR-01`) and torrent VPN isolation (`BR-02`).
-This document records an Elephant-Goldfish Model (EGM) security review from two perspectives: Hostile Design Critic and Implementation Readiness.
-It verifies the controls in ADR 0003, closes concrete bypass and leak gaps, and supplies copy-ready policies, firewall rules, and VM tests.
+This document verifies those controls, closes concrete bypass and leak gaps, and defines the firewall and VM test requirements.
+The executable policy and firewall live in [config/tailscale/policy.hujson](../../config/tailscale/policy.hujson) and [modules/firewall.nix](../../modules/firewall.nix).
 
 ## Security audit findings summary
 
@@ -19,7 +19,7 @@ The table below lists the six critical or high-severity gaps found in ADR 0003 a
 | `SEC-03` | `BR-01` | High | Allowing `tailscale0` in `trustedInterfaces` or as an exit node permits LAN RFC1918 pivoting. | Drop RFC1918, CGNAT, and link-local egress from `tailscale0` to LAN in `nftables` `forward`. |
 | `SEC-04` | `BR-01` | Medium | Tailscale policy HuJSON has no `keyExpiryDisabled` key; re-tagged nodes keep 180-day expiry. | Enroll tagged nodes with pre-tagged auth keys and monitor key expiry in health checks. |
 | `SEC-05` | `BR-02` | Critical | Podman uses `aardvark-dns` on bridge gateways, not `127.0.0.11`, risking ISP DNS leaks. | Disable bridge DNS on VPN networks or move `wg0` into `netns@vpn` with explicit `/etc/netns/vpn/resolv.conf`. |
-| `SEC-06` | `BR-02` | Critical | `dependsOn` starts containers before VPN readiness, and `127.0.0.1` differs across netns boundaries. | Couple lifecycle with `BindsTo=` + readiness gates and bridge `*arr` via the restricted control bridge proposed in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). |
+| `SEC-06` | `BR-02` | Critical | `dependsOn` starts containers before VPN readiness, and `127.0.0.1` differs across netns boundaries. | Couple lifecycle with `BindsTo=` + readiness gates and bridge `*arr` via the restricted control bridge in [ADR 0014](0014-torrent-control-plane-tcp-bridge.md). |
 
 ## Tailscale ACLs and HTTPS exposure (`BR-01`)
 
@@ -85,150 +85,19 @@ Compare the two models before enabling SSH in NixOS:
 **Recommendation**: Start with **Tailscale SSH in `"check"` mode** (`autogroup:nonroot` + `sudo`) for Day-1 bring-up, and migrate to `tailscale0` OpenSSH with YubiKey `ed25519-sk` once hardware tokens arrive in Phase 3.
 Never allow SSH over the Eero LAN interface (`eth0` / `lanIf`) in production; use local console access for Tailscale outages.
 
-### Tailscale policy template (HuJSON)
+### Tailscale policy
 
-Save this policy in the Tailscale Admin Console (or GitOps CI sync) and replace the placeholder emails before applying.
-Note that `"tests"` and `"sshTests"` use concrete member identities because the Tailscale validator rejects broad autogroups inside `sshTests[].src`.
-Verify `autogroup:shared` behavior in the Tailscale Admin Console **Preview** tab whenever modifying grants.
+The canonical deny-by-default policy lives in [config/tailscale/policy.hujson](../../config/tailscale/policy.hujson) and is validated in CI.
+Key rules enforced there:
 
-```jsonc
-{
-  // Household member groups (replace with real Tailscale account emails)
-  "groups": {
-    "group:family": [
-      "family@example.com"
-    ]
-  },
-
-  // Only admins can assign or rotate infrastructure tags
-  "tagOwners": {
-    "tag:nas": ["autogroup:admin"],
-    "tag:photos": ["autogroup:admin"],
-    "tag:media": ["autogroup:admin"],
-    "tag:media-share": ["autogroup:admin"],
-    "tag:admin-apps": ["autogroup:admin"],
-    "tag:travel-tv": ["autogroup:admin"]
-  },
-
-  // Allow tag:nas to serve as an exit node without manual console approval
-  "autoApprovers": {
-    "exitNode": ["tag:nas"]
-  },
-
-  // Deny-by-default network grants
-  "grants": [
-    // 1. Admins: full access to NAS and all service nodes
-    {
-      "src": ["autogroup:admin"],
-      "dst": [
-        "tag:nas",
-        "tag:photos",
-        "tag:media",
-        "tag:media-share",
-        "tag:admin-apps"
-      ],
-      "ip": ["*"]
-    },
-
-    // 2. Admins and travel TV: internet exit-node access only via tag:nas
-    {
-      "src": ["autogroup:admin", "tag:travel-tv"],
-      "dst": ["autogroup:internet"],
-      "via": ["tag:nas"],
-      "ip": ["*"]
-    },
-
-    // 3. Household family: HTTPS only to Immich (tag:photos) and media (tag:media)
-    // Exit-node access (autogroup:internet via tag:nas) is denied by default for group:family
-    {
-      "src": ["group:family"],
-      "dst": ["tag:photos", "tag:media"],
-      "ip": ["tcp:443"]
-    },
-
-    // 4. Travel TV: HTTPS only to media (never Immich, admin apps, or SSH)
-    {
-      "src": ["tag:travel-tv"],
-      "dst": ["tag:media"],
-      "ip": ["tcp:443"]
-    },
-
-    // 5. Remote friends (Node Sharing): HTTPS only to isolated Jellyfin share node
-    {
-      "src": ["autogroup:shared"],
-      "dst": ["tag:media-share"],
-      "ip": ["tcp:443"]
-    }
-  ],
-
-  // Tailscale SSH: admins only, non-root login, interactive re-auth every 12h
-  // autogroup:shared cannot appear in ssh rules and is denied by default
-  "ssh": [
-    {
-      "action": "check",
-      "checkPeriod": "12h",
-      "src": ["autogroup:admin"],
-      "dst": ["tag:nas"],
-      "users": ["autogroup:nonroot"]
-    }
-  ],
-
-  // Automated policy assertions evaluated on every policy save
-  "tests": [
-    {
-      "src": "owner@example.com",
-      "accept": [
-        "tag:nas:22",
-        "tag:photos:443",
-        "tag:media:443",
-        "tag:admin-apps:443"
-      ]
-    },
-    {
-      "src": "family@example.com",
-      "proto": "tcp",
-      "accept": [
-        "tag:photos:443",
-        "tag:media:443"
-      ],
-      "deny": [
-        "tag:nas:22",
-        "tag:nas:443",
-        "tag:admin-apps:443",
-        "tag:admin-apps:8989",
-        "tag:media-share:443"
-      ]
-    },
-    {
-      "src": "tag:travel-tv",
-      "proto": "tcp",
-      "accept": [
-        "tag:media:443"
-      ],
-      "deny": [
-        "tag:photos:443",
-        "tag:nas:22",
-        "tag:admin-apps:443",
-        "tag:media-share:443"
-      ]
-    }
-  ],
-
-  "sshTests": [
-    {
-      "src": "owner@example.com",
-      "dst": ["tag:nas"],
-      "check": ["autogroup:nonroot"],
-      "deny": ["root"]
-    },
-    {
-      "src": "family@example.com",
-      "dst": ["tag:nas"],
-      "deny": ["autogroup:nonroot", "root"]
-    }
-  ]
-}
-```
+- **Ownership**: Only `autogroup:admin` owns infrastructure tags (`tag:nas`, `tag:photos`, `tag:media`, `tag:media-share`, `tag:admin-apps`, `tag:travel-tv`, and any future service zone tags).
+- **Grants**:
+  - `autogroup:admin`: full access to `tag:nas` and all service zones, plus internet exit node via `tag:nas`.
+  - `group:family`: `tcp:443` only to `tag:photos` and `tag:media`; exit-node access denied by default.
+  - `tag:travel-tv`: `tcp:443` only to `tag:media`, plus optional exit node via `tag:nas`.
+  - `autogroup:shared`: `tcp:443` only to `tag:media-share`.
+- **Tailscale SSH**: `action: "check"` (`checkPeriod: "12h"`), `autogroup:admin` to `tag:nas` as `autogroup:nonroot` only.
+- **Tests**: `"tests"` and `"sshTests"` use concrete member identities because the Tailscale validator rejects broad autogroups inside `sshTests[].src`. Verify `autogroup:shared` in the Tailscale Admin Console **Preview** tab whenever modifying grants.
 
 ## Host `nftables` and Podman `PREROUTING` defenses (`BR-01`)
 
@@ -255,7 +124,8 @@ Mirror allowed forward flows (`mediaBridgeInterfaces -> lanInterfaces`, and `tai
 
 ### NixOS `networking.nftables` specification
 
-Apply these rules in the NixOS host configuration using a parameterized `lanIf` option so hardware NIC names are not hardcoded before procurement:
+The executable implementation lives in [modules/firewall.nix](../../modules/firewall.nix) using parameterized `lanInterfaces` and bridge options so hardware NIC names are not hardcoded before procurement.
+Enforce these rules:
 
 - **Never** add `podman0`, `podman+`, or `tailscale0` to `networking.firewall.trustedInterfaces`.
 - **Never** publish container ports without a `127.0.0.1:` bind prefix; verify with a Nix module assertion and CI check.
@@ -263,108 +133,9 @@ Apply these rules in the NixOS host configuration using a parameterized `lanIf` 
 - **Mirror allowed forward flows in `networking.firewall.extraForwardRules`**: With `filterForward = true`, `nixos-fw` (`priority 0`) drops forward traffic by default unless `mediaBridgeInterfaces -> lanInterfaces` (and `tailscale0 -> lanInterfaces` when exit node is enabled) are mirrored there before reaching `homelab-fw` (`priority 10`).
 - **Open only UDP `41641` on the LAN interface** (`lanIf`) so household devices build direct local WireGuard tunnels on Eero without DERP WAN hairpinning.
   The only other LAN port is the optional [Jellyfin LAN exception](#jellyfin-lan-exception-br-01).
-- **Keep `net.ipv4.conf.all.route_localnet = 0`** and drop non-`lo` packets targeting `127.0.0.0/8` or `::1` in `nftables`.
-
-```nix
-{ config, lib, pkgs, ... }:
-
-let
-  # Parameterize after hardware bring-up; never hardcode NIC names across modules
-  lanIf = "eth0";
-  mediaBridgeIf = "podman-media";
-  vpnBridgeIf = "podman-vpn";
-  # Only populate if using gluetun on a bridge instead of init_net kernel wg0
-  vpnEndpointIps = [ /* e.g. 198.51.100.10 */ ];
-  vpnEndpointPort = 51820;
-in
-{
-  networking.nftables.enable = true;
-
-  networking.firewall = {
-    enable = true;
-    filterForward = true;
-    allowPing = false;
-    checkReversePath = "loose";
-    # Keep trustedInterfaces empty; filter tailscale0 ports explicitly below
-    trustedInterfaces = [ ];
-    # Mirror allowed forward flows (mediaBridgeInterfaces -> lanInterfaces, and
-    # tailscale0 -> lanInterfaces when exit node is enabled) so nixos-fw (priority 0)
-    # does not drop them before homelab-fw (priority 10).
-    extraForwardRules = ''
-      iifname "${mediaBridgeIf}" oifname "${lanIf}" accept
-      iifname "tailscale0" oifname "${lanIf}" accept
-    '';
-  };
-
-  boot.kernel.sysctl = {
-    "net.ipv4.ip_forward" = 1;
-    "net.ipv4.conf.all.route_localnet" = 0;
-    "net.ipv4.conf.${lanIf}.route_localnet" = 0;
-  };
-
-  networking.nftables.tables.homelab-fw = {
-    family = "inet";
-    content = ''
-      chain input {
-        type filter hook input priority filter + 10; policy drop;
-
-        ct state invalid drop
-        iifname != "lo" ip daddr 127.0.0.0/8 drop
-        iifname != "lo" ip6 daddr ::1 drop
-
-        iifname "lo" accept
-        ct state { established, related } accept
-
-        # Eero LAN: allow direct Tailscale UDP peer tunnels only (BR-01)
-        iifname "${lanIf}" udp dport 41641 accept
-
-        # Tailscale overlay: allow only explicit host ports, never full trust
-        iifname "tailscale0" tcp dport { 22, 443 } accept
-        iifname "tailscale0" meta l4proto { icmp, ipv6-icmp } accept
-
-        # Allow IPv6 neighbor discovery and DHCPv6 link-local replies on LAN if IPv6 is enabled
-        iifname "${lanIf}" ip6 saddr fe80::/10 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
-        iifname "${lanIf}" ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
-
-        # Allow container bridge DNS/NTP only if host resolver is explicitly shared with non-VPN apps
-        # Keep management access isolated on dedicated bridge or unix socket
-      }
-
-      chain forward {
-        # Runs after netavark (priority 0); policy drop overrides netavark accepts
-        type filter hook forward priority filter + 10; policy drop;
-
-        ct state invalid drop
-        iifname != "lo" ip daddr 127.0.0.0/8 drop
-        iifname != "lo" ip6 daddr ::1 drop
-
-        ct state { established, related } accept
-
-        # BR-01: Block ALL PREROUTING DNAT packets arriving from LAN or WAN
-        iifname != { "lo", "tailscale0" } ct status dnat drop
-
-        # BR-01: Tailscale exit node (tailscale0 -> WAN) must NEVER reach LAN RFC1918/CGNAT
-        iifname "tailscale0" oifname "${lanIf}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8 } drop
-        iifname "tailscale0" oifname "${lanIf}" ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop
-        iifname "tailscale0" oifname "${lanIf}" accept
-
-        # Non-VPN media bridge: allow internet metadata/updates, block LAN lateral scans
-        iifname "${mediaBridgeIf}" oifname "${lanIf}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } drop
-        iifname "${mediaBridgeIf}" oifname "${lanIf}" ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop
-        iifname "${mediaBridgeIf}" oifname "${lanIf}" accept
-
-        # BR-02: Drop all IPv6 and all arbitrary egress from VPN bridge subnet
-        # (If using init_net kernel wg0 -> netns@vpn, no VPN bridge exists and everything here drops)
-        iifname "${vpnBridgeIf}" meta nfproto ipv6 drop
-        ${lib.optionalString (vpnEndpointIps != [ ]) ''
-          iifname "${vpnBridgeIf}" oifname "${lanIf}" ip daddr { ${lib.concatStringsSep ", " vpnEndpointIps} } udp dport ${toString vpnEndpointPort} accept
-        ''}
-        iifname "${vpnBridgeIf}" drop
-      }
-    '';
-  };
-}
-```
+- **Keep `net.ipv4.conf.all.route_localnet = 0`** and drop non-`lo` packets targeting `127.0.0.0/8` or `::1` in `nftables` (allowing only established DNAT reply traffic so Tailscale Serve can reach `127.0.0.1` container ports).
+- **Drop RFC1918, CGNAT, and link-local destinations** from `tailscale0` and container bridges to `lanInterfaces` in `forward` (`BR-01`).
+- **Drop IPv6 and arbitrary egress** from any VPN bridge interface in `forward` (`BR-02`).
 
 ### Jellyfin LAN exception (`BR-01`)
 
@@ -398,7 +169,7 @@ One related `input` rule changes for all services. The rule that drops loopback 
 
 Residual risks when LAN access is on:
 
-- A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. The path also accepts administrator credentials. Administration through Tailscale is a convention, so the administrator password is the only barrier. The failed sign-in limit does not work on the pinned Jellyfin version.
+- A device on the flat LAN can reach the Jellyfin sign-in page, and can capture HTTP traffic. The path also accepts administrator credentials. Administration through Tailscale is a convention, so the administrator password is the only barrier. The failed sign-in limit works in the pinned version (12.4); repeated failed logins can lock out an account unless left disabled (`-1`) for the administrator and home TV accounts ([ADR 0003](0003-networking-and-access.md#jellyfin-accounts)).
 - On an instance that is not set up, the first-run wizard accepts requests without authentication. Keep LAN access and the Tailscale sidecar off during setup, a configuration restore, and a reset. ADR 0003 gives the sequence.
 - A LAN device can take the TV address, so a `/32` source range decreases exposure but does not authenticate the TV.
 - Jellyfin logs do not show the address of a LAN client. If the Podman gateway is a known proxy, a LAN client can also send a false `X-Forwarded-For` value. Do not use an address in the Jellyfin log as evidence, and do not use Jellyfin address rules to protect the administrator account.

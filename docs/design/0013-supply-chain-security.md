@@ -4,15 +4,8 @@ Status: **Accepted** (`homelab-67x.2`)
 
 ## Context
 
-This document synthesizes the Elephant-Goldfish Model (EGM) review across `egm-design`, `egm-zoom-out`, and `egm-implementation-readiness` for `homelab-67x.1`.
-It defines the supply-chain pinning, verification, and update policy for `BR-01`–`BR-07`, [ADR 0001](0001-os-and-iac-stack.md), and [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md).
-
-Repository inspection found five supply-chain gaps:
-- [modules/bazarr.nix](../../modules/bazarr.nix), [modules/jellyfin.nix](../../modules/jellyfin.nix), and [modules/torrent-stack.nix](../../modules/torrent-stack.nix) use mutable OCI tags without `@sha256:` digests.
-- Those modules declare `image` options via `lib.setAttrByPath [ "image" ]`, which bypasses `TAG-PIN` in [scripts/ci/check-policy-invariants.sh](../../scripts/ci/check-policy-invariants.sh), and `bazarr` is defined twice.
-- All five workflows under `.github/workflows/` pin `uses:` references to mutable major tags, and [backup-tests.yml](../../.github/workflows/backup-tests.yml) lacks a `permissions:` block.
-- [sops-check.yml](../../.github/workflows/sops-check.yml) downloads `sops` and `age` via `curl` without checksum verification, [backup-tests.yml](../../.github/workflows/backup-tests.yml) installs `bats` via unpinned `apt-get`, and [static-ci.yml](../../.github/workflows/static-ci.yml) runs `nix shell nixpkgs#sops` against the global flake registry.
-- No workflow linting (`zizmor`), OCI vulnerability visibility, or automated update policy exists.
+This document defines the supply-chain pinning, verification, and update policy for `BR-01`–`BR-07`, [ADR 0001](0001-os-and-iac-stack.md), and [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md).
+It prevents unpinned OCI tags, mutable GitHub Actions tags, unverified CI binary downloads, and unreviewed dependency updates.
 
 ## OCI container image pinning and centralized catalog
 
@@ -58,7 +51,7 @@ If a rebuild fails due to a pruned upstream digest, re-pin the tag digest in `co
 ## GitHub Actions and CI tool pinning
 
 Refer to each action by its version tag in `uses:`, with no version comment.
-[`actions.lock`](../../.github/workflows/actions.lock) pins each tag to a commit SHA. Update it with `gh actions-lock`.
+[`actions.lock`](../../.github/workflows/actions.lock) pins each tag to a commit SHA. Update it with `gh actions-lock --no-narrow`.
 The `actions-lock` job in `static-ci.yml` runs `gh actions-lock --verify`.
 
 Extend [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md) workflow hardening across [static-ci.yml](../../.github/workflows/static-ci.yml), [policy-invariants.yml](../../.github/workflows/policy-invariants.yml), [nix-check.yml](../../.github/workflows/nix-check.yml), [sops-check.yml](../../.github/workflows/sops-check.yml), and [backup-tests.yml](../../.github/workflows/backup-tests.yml):
@@ -156,13 +149,3 @@ A security fix can skip the cooldown (owner decision 2026-12-25, `homelab-5ax`) 
 A person merges every dependency pull request. Do not enable auto-merge.
 An automatic update of an action or of CI could change what auto-merge is able to do.
 The `force` block in the global Renovate configuration keeps auto-merge off.
-
-## Downstream implementation mapping
-
-| Bead | Scope | Verification |
-| :--- | :--- | :--- |
-| `homelab-67x.2` | Human approval of ADR 0013 and Renovate hosting choice | `bd show homelab-67x.2` |
-| `homelab-67x.3` | `config/images.json`, `modules/oci-policy.nix`, module updates, `TAG-PIN`, VM tests | `bash scripts/ci/test-policy-invariants.sh`, `bash scripts/ci/check-policy-invariants.sh`, `nix flake check` |
-| `homelab-67x.4` | Workflow action pinning, `devShell` tools, `zizmor`, `flake-registry ""`, `--impure`/`.mise` checks | `zizmor --offline --persona pedantic .github/workflows/`, `actionlint`, `static-ci.yml` |
-| `homelab-y7l` | Renovate configuration and workflow | `renovate-config-validator --strict` on both configuration files |
-| `homelab-67x.5` | Non-blocking Trivy advisory workflow | Green scheduled/PR Trivy run |
