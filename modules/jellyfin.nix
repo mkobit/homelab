@@ -115,12 +115,12 @@ let
     ''
     + lib.optionalString (cfg.keepersDir != null) ''
 
-        if [[ "$resolved" == "$keepers_resolved" ||
-              "$resolved" == "''${keepers_resolved%/}/"* ||
-              "$keepers_resolved" == "''${resolved%/}/"* ]]; then
-          printf 'Jellyfin state directory overlaps the keepers directory: %s\n' "$state_path" >&2
-          exit 1
-        fi
+      if [[ "$resolved" == "$keepers_resolved" ||
+            "$resolved" == "''${keepers_resolved%/}/"* ||
+            "$keepers_resolved" == "''${resolved%/}/"* ]]; then
+        printf 'Jellyfin state directory overlaps the keepers directory: %s\n' "$state_path" >&2
+        exit 1
+      fi
     ''
     + ''
       done
