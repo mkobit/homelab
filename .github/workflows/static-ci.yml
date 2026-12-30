@@ -197,6 +197,22 @@ jobs:
       - name: Validate Tailscale ACL policy
         run: bash scripts/ci/check-tailscale-acl.sh
 
+  vpn-leak-check:
+    name: VPN leak check unit tests
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run VPN leak check unit tests
+        run: bash scripts/vpn/test-check-ip-leak.sh
+
   actions-lock:
     name: Actions lockfile
     needs: changes
