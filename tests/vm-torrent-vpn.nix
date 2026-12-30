@@ -453,6 +453,8 @@ pkgs.testers.runNixOSTest {
         )
 
     with subtest("The control listeners return with the VPN"):
+        # Earlier subtests already triggered 3+ starts inside the 5-minute StartLimitBurst window.
+        nas.succeed("systemctl reset-failed wg-netns.service || true")
         nas.succeed("systemctl start wg-netns.service")
         nas.succeed(connect("10.89.103.1", 8080, radarr))
 
