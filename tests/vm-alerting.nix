@@ -116,9 +116,9 @@ assert lib.all (name: withPool.systemd.services.${name}.onFailure == [ "homelab-
 assert withPool.systemd.services.zfs-import-tank.script != "";
 # Disabled apps and sidecars add no watched units.
 assert
-  !(lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name) (
+  !(lib.any (name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name)
     withPool.homelab.alerting.watchedUnits
-  ));
+  );
 assert
   !(lib.any (name: lib.hasPrefix "tailscale-sidecar-" name) (
     lib.attrNames withPool.systemd.services
@@ -146,9 +146,9 @@ assert
 assert
   withNavidromeNoSidecar.systemd.services.podman-navidrome.onFailure == [ "homelab-alert@%n.service" ];
 assert
-  !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (
+  !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome")
     withNavidromeNoSidecar.homelab.alerting.watchedUnits
-  ));
+  );
 assert
   !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (
     lib.attrNames withNavidromeNoSidecar.systemd.services
