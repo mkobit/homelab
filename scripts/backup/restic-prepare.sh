@@ -5,10 +5,13 @@ set -Eeuo pipefail
 
 PG_DUMP_BIN="${PG_DUMP_BIN:-pg_dump}"
 PG_RESTORE_BIN="${PG_RESTORE_BIN:-pg_restore}"
+PODMAN_BIN="${PODMAN_BIN:-podman}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
 TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 
 APP_SERVICE="${APP_SERVICE:-immich-server}"
+DB_CONTAINER="${DB_CONTAINER:-}"
+DB_USER="${DB_USER:-immich}"
 DB_NAME="${DB_NAME:-immich}"
 DUMP_DIR="${DUMP_DIR:-/var/backups/db}"
 DUMP_FILE="${DUMP_FILE:-${DUMP_DIR}/immich.dump}"
@@ -53,8 +56,12 @@ cleanup_and_restart() {
 }
 
 main() {
-    require_cmd "$PG_DUMP_BIN"
-    require_cmd "$PG_RESTORE_BIN"
+    if [[ -n "$DB_CONTAINER" ]]; then
+        require_cmd "$PODMAN_BIN"
+    else
+        require_cmd "$PG_DUMP_BIN"
+        require_cmd "$PG_RESTORE_BIN"
+    fi
     require_cmd "$SYSTEMCTL_BIN"
     require_cmd "$TIMEOUT_BIN"
 
@@ -77,11 +84,20 @@ main() {
     SERVICE_STOPPED=1
 
     log "Dumping database ${DB_NAME} to ${PART_FILE} (lock wait timeout: ${PG_DUMP_LOCK_WAIT_TIMEOUT}ms, timeout: ${PG_DUMP_TIMEOUT}s)"
-    "$TIMEOUT_BIN" --kill-after=10 "$PG_DUMP_TIMEOUT" \
-        "$PG_DUMP_BIN" -Fc --lock-wait-timeout="$PG_DUMP_LOCK_WAIT_TIMEOUT" -f "$PART_FILE" "$DB_NAME"
+    if [[ -n "$DB_CONTAINER" ]]; then
+        "$TIMEOUT_BIN" --kill-after=10 "$PG_DUMP_TIMEOUT" \
+            "$PODMAN_BIN" exec "$DB_CONTAINER" pg_dump -Fc -U "$DB_USER" "$DB_NAME" --lock-wait-timeout="$PG_DUMP_LOCK_WAIT_TIMEOUT" >"$PART_FILE"
+    else
+        "$TIMEOUT_BIN" --kill-after=10 "$PG_DUMP_TIMEOUT" \
+            "$PG_DUMP_BIN" -Fc --lock-wait-timeout="$PG_DUMP_LOCK_WAIT_TIMEOUT" -f "$PART_FILE" "$DB_NAME"
+    fi
 
     log "Verifying dump integrity with pg_restore --list"
-    "$PG_RESTORE_BIN" --list "$PART_FILE" >/dev/null
+    if [[ -n "$DB_CONTAINER" ]]; then
+        "$PODMAN_BIN" exec -i "$DB_CONTAINER" pg_restore --list <"$PART_FILE" >/dev/null
+    else
+        "$PG_RESTORE_BIN" --list "$PART_FILE" >/dev/null
+    fi
 
     log "Moving verified dump into place: ${DUMP_FILE}"
     mv -f "$PART_FILE" "$DUMP_FILE"

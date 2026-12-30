@@ -58,6 +58,7 @@
         backups = ./modules/backups.nix;
         bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
+        immich = ./modules/immich.nix;
         jellyfin = ./modules/jellyfin.nix;
         nas-production = ./hosts/nas/production.nix;
         navidrome = ./modules/navidrome.nix;
@@ -278,6 +279,14 @@
           tailscaleModule = ./modules/tailscale.nix;
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           jellyfinModule = ./modules/jellyfin.nix;
+        };
+
+        vm-immich = import ./tests/vm-immich.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          backupsModule = ./modules/backups.nix;
+          immichModule = ./modules/immich.nix;
         };
 
         vm-bazarr = import ./tests/vm-bazarr.nix {

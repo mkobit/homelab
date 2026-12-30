@@ -9,6 +9,7 @@
     ../../modules/app-networks.nix
     ../../modules/backups.nix
     ../../modules/bazarr.nix
+    ../../modules/immich.nix
     ../../modules/jellyfin.nix
     ../../modules/navidrome.nix
     ../../modules/oci-policy.nix
