@@ -23,12 +23,51 @@
 
   networking.hostName = lib.mkDefault "nas";
 
-  # Reserve the numbers of the media apps also while all apps are off. If not, the first person's
-  # account gets the same number, and that person could later read the API keys.
-  users = (import ../../lib/linuxserver.nix).account {
-    uid = config.homelab.torrentStack.puid;
-    gid = config.homelab.torrentStack.pgid;
-  };
+  # Reserve the numbers of the media apps also while all apps are off. If not, a person's
+  # account could get the same number, and that person could later read the API keys.
+  users =
+    let
+      linuxserver = import ../../lib/linuxserver.nix;
+      ts = config.homelab.torrentStack;
+    in
+    lib.mkMerge [
+      (linuxserver.account {
+        uid = config.homelab.jellyfin.puid;
+        gid = config.homelab.jellyfin.pgid;
+      })
+      (linuxserver.account {
+        inherit (config.homelab.navidrome) uid gid;
+      })
+      (linuxserver.account {
+        uid = ts.radarr.puid;
+        gid = ts.radarr.pgid;
+      })
+      (linuxserver.account {
+        uid = ts.sonarr.puid;
+        gid = ts.sonarr.pgid;
+      })
+      (linuxserver.account {
+        uid = ts.lidarr.puid;
+        gid = ts.lidarr.pgid;
+      })
+      (linuxserver.account {
+        uid = ts.prowlarr.puid;
+        gid = ts.prowlarr.pgid;
+      })
+      (linuxserver.account {
+        uid = config.homelab.bazarr.puid;
+        gid = config.homelab.bazarr.pgid;
+      })
+      (linuxserver.account {
+        uid = ts.qbittorrent.puid;
+        gid = ts.qbittorrent.pgid;
+      })
+      {
+        groups."media-${toString ts.mediaGid}" = {
+          gid = ts.mediaGid;
+        };
+      }
+    ];
 
   # Placeholder 8-character hex host ID required by ZFS; replace with a unique ID on bare metal.
   networking.hostId = lib.mkDefault "deadbeef";

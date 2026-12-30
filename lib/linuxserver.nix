@@ -7,6 +7,7 @@
     {
       uid,
       gid,
+      extraGroups ? [ ],
       memory ? "1g",
     }:
     [
@@ -19,10 +20,11 @@
       "--mount=type=tmpfs,destination=/run,tmpfs-mode=0755,U=true"
       # Podman puts the container in its own cgroup, so MemoryMax on the unit does not limit it.
       "--memory=${memory}"
-    ];
+    ]
+    ++ map (group: "--group-add=${toString group}") extraGroups;
 
   # Reserve the numbers of the app processes with a locked account. Without it, NixOS could give the
-  # same number to a person, who could then read the API keys. Two modules can use the same numbers.
+  # same number to a person, who could then read the API keys.
   account =
     { uid, gid }:
     let
@@ -32,7 +34,7 @@
       users."media-${toString uid}" = {
         isSystemUser = true;
         inherit uid group;
-        description = "Media apps";
+        description = "Media app ${toString uid}";
       };
       groups.${group} = { inherit gid; };
     };

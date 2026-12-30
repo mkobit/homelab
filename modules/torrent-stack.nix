@@ -9,11 +9,10 @@ let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
   linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.torrentStack;
-  owner = {
-    uid = cfg.puid;
-    gid = cfg.pgid;
+  ownerOf = svcCfg: {
+    uid = svcCfg.puid;
+    gid = svcCfg.pgid;
   };
-  limits = linuxserver.limits owner;
   vpnCfg = config.homelab.vpnNetns;
   vpnNs = vpnCfg.namespace;
   netnsPath = "/run/netns/${vpnNs}";
@@ -33,6 +32,7 @@ let
       description,
       defaultImage,
       defaultPort,
+      defaultUid,
       extra ? { },
     }:
     {
@@ -46,6 +46,18 @@ let
         type = lib.types.port;
         default = defaultPort;
         description = "WebUI/API port for ${description}.";
+      };
+
+      puid = lib.mkOption {
+        type = lib.types.int;
+        default = defaultUid;
+        description = "Numeric UID of the ${name} process. It must own its config folder.";
+      };
+
+      pgid = lib.mkOption {
+        type = lib.types.int;
+        default = defaultUid;
+        description = "Numeric primary GID of the ${name} process.";
       };
 
       environmentFiles = lib.mkOption {
@@ -141,7 +153,12 @@ let
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
           ("${cfg.dataRoot}/downloads:/data/downloads" + lib.optionalString svcCfg.readOnlyDownloads ":ro")
         ];
-        extraOptions = limits;
+        extraOptions = linuxserver.limits (
+          ownerOf svcCfg
+          // {
+            extraGroups = [ cfg.mediaGid ];
+          }
+        );
       };
     };
 
@@ -193,7 +210,7 @@ let
       '') requiredMountpoints
       + lib.concatMapStrings (dir: ''
         if [ ! -e ${lib.escapeShellArg dir} ]; then
-          install -d -m 0750 -o ${lib.escapeShellArg (toString cfg.puid)} -g ${lib.escapeShellArg (toString cfg.pgid)} -- ${lib.escapeShellArg dir}
+          install -d -m 2770 -o root -g ${lib.escapeShellArg (toString cfg.mediaGid)} -- ${lib.escapeShellArg dir}
         fi
       '') mediaDirs;
   };
@@ -211,16 +228,10 @@ in
   options.homelab.torrentStack = {
     enable = lib.mkEnableOption "torrent and *arr OCI container stack wired to vpn-netns";
 
-    puid = lib.mkOption {
+    mediaGid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
-      description = "Numeric UID of the app processes. It must own the config folders and be able to use the media folders.";
-    };
-
-    pgid = lib.mkOption {
-      type = lib.types.int;
-      default = 1000;
-      description = "Numeric GID of the app processes.";
+      default = 2100;
+      description = "Numeric supplementary GID shared with media consumers and writers.";
     };
 
     timezone = lib.mkOption {
@@ -280,6 +291,7 @@ in
       description = "qBittorrent (isolated in netns/vpn)";
       defaultImage = ociImage.catalog.qbittorrent;
       defaultPort = 8080;
+      defaultUid = 2108;
     };
 
     prowlarr = mkServiceOptions {
@@ -287,6 +299,7 @@ in
       description = "Prowlarr indexer manager";
       defaultImage = ociImage.catalog.prowlarr;
       defaultPort = 9696;
+      defaultUid = 2106;
       extra = {
         useVpnNamespace = lib.mkOption {
           type = lib.types.bool;
@@ -306,6 +319,7 @@ in
       description = "Radarr movie manager";
       defaultImage = ociImage.catalog.radarr;
       defaultPort = 7878;
+      defaultUid = 2103;
     };
 
     sonarr = mkImportManagerOptions {
@@ -313,6 +327,7 @@ in
       description = "Sonarr TV manager";
       defaultImage = ociImage.catalog.sonarr;
       defaultPort = 8989;
+      defaultUid = 2104;
     };
 
     lidarr = mkImportManagerOptions {
@@ -320,6 +335,7 @@ in
       description = "Lidarr music manager";
       defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
+      defaultUid = 2105;
     };
   };
 
@@ -347,6 +363,18 @@ in
       {
         assertion = !(builtins.any (p: lib.hasPrefix "/nix/store" (toString p)) allEnvFiles);
         message = "torrentStack environmentFiles must not reference /nix/store paths (BR-03).";
+      }
+      {
+        assertion = lib.allUnique (
+          lib.mapAttrsToList (_: svc: svc.puid) (lib.filterAttrs (_: svc: svc.enable) allServices)
+        );
+        message = "Each enabled torrentStack service must use a distinct puid (homelab-bku).";
+      }
+      {
+        assertion = lib.allUnique (
+          lib.mapAttrsToList (_: svc: svc.pgid) (lib.filterAttrs (_: svc: svc.enable) allServices)
+        );
+        message = "Each enabled torrentStack service must use a distinct pgid (homelab-bku).";
       }
     ]
     ++ lib.flatten (
@@ -399,7 +427,18 @@ in
       }) enabledSidecars;
     };
 
-    users = linuxserver.account owner;
+    users = lib.mkMerge (
+      map (name: linuxserver.account (ownerOf allServices.${name})) (
+        lib.attrNames (lib.filterAttrs (_: svc: svc.enable) allServices)
+      )
+      ++ [
+        {
+          groups."media-${toString cfg.mediaGid}" = {
+            gid = cfg.mediaGid;
+          };
+        }
+      ]
+    );
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -419,8 +458,9 @@ in
               ];
               extraOptions =
                 linuxserver.limits (
-                  owner
+                  ownerOf cfg.qbittorrent
                   // {
+                    extraGroups = [ cfg.mediaGid ];
                     # File data in the page cache counts too.
                     memory = "2g";
                   }
@@ -446,7 +486,7 @@ in
                 !prowlarrInVpn
               ) "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}";
               extraOptions =
-                limits
+                linuxserver.limits (ownerOf cfg.prowlarr)
                 ++ lib.optionals prowlarrInVpn [
                   "--network=ns:${netnsPath}"
                   "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
@@ -462,7 +502,11 @@ in
     systemd = {
       # The containers have no root user that can change the owner.
       tmpfiles.rules =
-        map (name: "d ${cfg.configRoot}/${name} 0750 ${toString cfg.puid} ${toString cfg.pgid} -")
+        map
+          (
+            name:
+            "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${toString allServices.${name}.pgid} -"
+          )
           (
             lib.attrNames managers
             ++ lib.optional cfg.prowlarr.enable "prowlarr"

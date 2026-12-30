@@ -315,7 +315,7 @@ pkgs.testers.runNixOSTest {
       with subtest("Bazarr has the sign-in settings before it starts"):
           nas.wait_for_unit("podman-bazarr.service")
           path = "/var/lib/bazarr/config/config/config.yaml"
-          assert nas.succeed(f"stat -c '%u:%g %a' {path}").strip() == "1000:1000 600"
+          assert nas.succeed(f"stat -c '%u:%g %a' {path}").strip() == "2107:2107 600"
           lines = [line.strip() for line in nas.succeed(f"cat {path}").splitlines()]
           assert "type: form" in lines and f"username: {username}" in lines
           assert any(line.replace("'", "") == f"apikey: {secret('bazarr/api_key')}" for line in lines)
@@ -326,7 +326,7 @@ pkgs.testers.runNixOSTest {
       with subtest("Bazarr does not start when the settings are not safe, and the log shows no content"):
           nas.succeed(f"mv {path} /root/bazarr.yaml")
           other = "/var/lib/torrent-stack/radarr/other.yaml"
-          nas.succeed(f"install -m 0600 -o 1000 -g 1000 /dev/stdin {other} <<< 'marker: OTHER-APP-VALUE'")
+          nas.succeed(f"install -m 0600 -o 2103 -g 2103 /dev/stdin {other} <<< 'marker: OTHER-APP-VALUE'")
           for unsafe in (
               f"echo '[]' > {path}",
               f"echo 'apikey: \"BROKEN-LINE-VALUE' > {path}",
@@ -335,7 +335,7 @@ pkgs.testers.runNixOSTest {
               f"truncate -s 2M {path}",
               f"rmdir /var/lib/bazarr/config/config && ln -s {other.rsplit('/', 1)[0]} /var/lib/bazarr/config/config",
           ):
-              nas.succeed(f"{unsafe}; chown -h 1000:1000 {path} || true")
+              nas.succeed(f"{unsafe}; chown -h 2107:2107 {path} || true")
               nas.fail("timeout 60 systemctl restart podman-bazarr")
               # A unit that waits forever must not pass.
               nas.succeed("systemctl is-failed --quiet app-prepare-bazarr")
@@ -343,7 +343,7 @@ pkgs.testers.runNixOSTest {
               nas.succeed("systemctl reset-failed; rm -f /var/lib/bazarr/config/config || rm " + path)
           nas.succeed(f"grep -qx 'marker: OTHER-APP-VALUE' {other}")
           nas.fail("journalctl --no-pager | grep -E 'OTHER-APP-VALUE|BROKEN-LINE-VALUE'")
-          nas.succeed(f"install -d -o 1000 -g 1000 /var/lib/bazarr/config/config && mv /root/bazarr.yaml {path}")
+          nas.succeed(f"install -d -o 2107 -g 2107 /var/lib/bazarr/config/config && mv /root/bazarr.yaml {path}")
           nas.succeed("systemctl start podman-bazarr")
 
       with subtest("qBittorrent settings keep other values and get new secrets"):
@@ -352,7 +352,7 @@ pkgs.testers.runNixOSTest {
           nas.succeed(f"echo 'WebUI\\LocalHostAuth=false' >> {path}")
           nas.succeed(f"echo 'Downloads\\Example=kept' >> {path}")
           nas.succeed("systemctl start app-prepare-qbittorrent")
-          assert nas.succeed(f"stat -c '%u:%g %a' {path}").strip() == "1000:1000 600"
+          assert nas.succeed(f"stat -c '%u:%g %a' {path}").strip() == "2108:2108 600"
           lines = nas.succeed(f"cat {path}").splitlines()
           assert "Downloads\\Example=kept" in lines
           for wanted in (

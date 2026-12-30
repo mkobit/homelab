@@ -185,9 +185,11 @@
             nas.wait_for_unit("multi-user.target")
             nas.succeed("nft list ruleset | grep -q '41641'")
             nas.succeed("podman --version")
-            # All media apps are off here, and their user number must be reserved.
-            nas.succeed("getent passwd 1000 | grep -q '^media-1000:'")
-            nas.succeed("id -u person | grep -vx 1000")
+            # All media apps are off here, and their user numbers and shared media group must be reserved.
+            for uid in range(2101, 2109):
+                nas.succeed(f"getent passwd {uid} | grep -q '^media-{uid}:'")
+                nas.succeed(f"id -u person | grep -vx {uid}")
+            nas.succeed("getent group 2100 | grep -q '^media-2100:'")
             nas.succeed("command -v zpool")
             nas.succeed("systemctl is-enabled smartd.service")
             nas.succeed("systemctl is-enabled tailscaled.service")

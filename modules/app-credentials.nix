@@ -11,30 +11,30 @@ let
   cfg = config.homelab.appCredentials;
   apps = config.homelab.appNetworks.apps;
 
-  mkArr = {
+  mkArr = name: {
     setup = true;
     apiKey = true;
     environment = true;
     # The app process has no root user, so it must own the key file.
     keyOwner = {
-      uid = config.homelab.torrentStack.puid;
-      gid = config.homelab.torrentStack.pgid;
+      uid = config.homelab.torrentStack.${name}.puid;
+      gid = config.homelab.torrentStack.${name}.pgid;
     };
   };
 
   # `prepare` writes a config file before the start. `setup` uses the API after the start.
   methods = {
-    radarr = mkArr;
-    sonarr = mkArr;
-    lidarr = mkArr;
-    prowlarr = mkArr;
+    radarr = mkArr "radarr";
+    sonarr = mkArr "sonarr";
+    lidarr = mkArr "lidarr";
+    prowlarr = mkArr "prowlarr";
     qbittorrent = {
       apiKey = true;
       prepare = {
         directory = "${config.homelab.torrentStack.configRoot}/qbittorrent";
         file = "qBittorrent/qBittorrent.conf";
-        uid = config.homelab.torrentStack.puid;
-        gid = config.homelab.torrentStack.pgid;
+        uid = config.homelab.torrentStack.qbittorrent.puid;
+        gid = config.homelab.torrentStack.qbittorrent.pgid;
       };
     };
     bazarr = {
@@ -184,6 +184,33 @@ in
                 !(active ? qbittorrent)
                 || lib.any (lib.hasPrefix "--network=ns:/run/netns/") config.virtualisation.oci-containers.containers.qbittorrent.extraOptions;
               message = "homelab.appCredentials gives credentials to qBittorrent only in the VPN namespace (BR-02).";
+            }
+            {
+              assertion =
+                let
+                  appOwner =
+                    name:
+                    if name == "jellyfin" then
+                      {
+                        uid = config.homelab.jellyfin.puid;
+                        gid = config.homelab.jellyfin.pgid;
+                      }
+                    else if name == "navidrome" then
+                      { inherit (config.homelab.navidrome) uid gid; }
+                    else if name == "bazarr" then
+                      {
+                        uid = config.homelab.bazarr.puid;
+                        gid = config.homelab.bazarr.pgid;
+                      }
+                    else
+                      {
+                        uid = config.homelab.torrentStack.${name}.puid;
+                        gid = config.homelab.torrentStack.${name}.pgid;
+                      };
+                  owners = map appOwner (lib.attrNames active);
+                in
+                lib.allUnique (map (owner: owner.uid) owners) && lib.allUnique (map (owner: owner.gid) owners);
+              message = "Each enabled app must use a distinct UID and primary GID (homelab-bku).";
             }
           ];
 

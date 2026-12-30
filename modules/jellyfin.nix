@@ -7,6 +7,7 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.jellyfin;
   inherit (config.users.groups) render video;
 
@@ -207,14 +208,20 @@ in
 
     puid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2101;
       description = "Numeric UID used by the Jellyfin container process.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2101;
       description = "Numeric primary GID used by the Jellyfin container process.";
+    };
+
+    mediaGid = lib.mkOption {
+      type = lib.types.int;
+      default = 2100;
+      description = "Numeric supplementary GID for reading shared media libraries.";
     };
 
     timezone = lib.mkOption {
@@ -454,6 +461,18 @@ in
       };
     };
 
+    users = lib.mkMerge [
+      (linuxserver.account {
+        uid = cfg.puid;
+        gid = cfg.pgid;
+      })
+      {
+        groups."media-${toString cfg.mediaGid}" = {
+          gid = cfg.mediaGid;
+        };
+      }
+    ];
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -475,6 +494,7 @@ in
           };
           extraOptions = [
             "--user=${toString cfg.puid}:${toString cfg.pgid}"
+            "--group-add=${toString cfg.mediaGid}"
             "--cap-drop=ALL"
             "--security-opt=no-new-privileges"
             "--read-only"

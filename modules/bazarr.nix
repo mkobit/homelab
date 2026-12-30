@@ -47,14 +47,20 @@ in
 
     puid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2107;
       description = "Numeric UID of the Bazarr process. It must be able to write to the media folders.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2107;
       description = "Numeric GID of the Bazarr process.";
+    };
+
+    mediaGid = lib.mkOption {
+      type = lib.types.int;
+      default = 2100;
+      description = "Numeric supplementary GID for writing subtitles in shared media folders.";
     };
 
     timezone = lib.mkOption {
@@ -181,7 +187,14 @@ in
       "f ${cfg.configDir}/.nobackup 0644 root root -"
     ];
 
-    users = linuxserver.account owner;
+    users = lib.mkMerge [
+      (linuxserver.account owner)
+      {
+        groups."media-${toString cfg.mediaGid}" = {
+          gid = cfg.mediaGid;
+        };
+      }
+    ];
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -196,7 +209,12 @@ in
             "${cfg.dataRoot}/${cfg.tvSubdir}:/data/tv"
           ];
           environment.TZ = cfg.timezone;
-          extraOptions = linuxserver.limits owner;
+          extraOptions = linuxserver.limits (
+            owner
+            // {
+              extraGroups = [ cfg.mediaGid ];
+            }
+          );
         };
       };
     };

@@ -93,15 +93,15 @@ let
 
       systemd.tmpfiles.rules = [
         "d /var/lib/media 0755 root root -"
-        "d /var/lib/media/downloads 0750 1000 1000 -"
-        "d /var/lib/media/movies 0750 1000 1000 -"
-        "d /var/lib/media/tv 0750 1000 1000 -"
-        "d /var/lib/media/music 0750 1000 1000 -"
+        "d /var/lib/media/downloads 2770 root 2100 -"
+        "d /var/lib/media/movies 2770 root 2100 -"
+        "d /var/lib/media/tv 2770 root 2100 -"
+        "d /var/lib/media/music 2770 root 2100 -"
         "d /var/lib/media/config 0755 root root -"
-        "f /var/lib/media/downloads/source 0640 1000 1000 - sample"
-        "f /var/lib/media/movies/private 0640 1000 1000 - movies"
-        "f /var/lib/media/tv/private 0640 1000 1000 - tv"
-        "f /var/lib/media/music/private 0640 1000 1000 - music"
+        "f /var/lib/media/downloads/source 0640 2108 2100 - sample"
+        "f /var/lib/media/movies/private 0640 2103 2100 - movies"
+        "f /var/lib/media/tv/private 0640 2104 2100 - tv"
+        "f /var/lib/media/music/private 0640 2105 2100 - music"
         "f /var/lib/media/config/private 0644 root root - config"
         "d /var/lib/media/.private 0755 root root -"
         "f /var/lib/media/.private/sample 0644 root root - unrelated"
@@ -224,7 +224,8 @@ pkgs.testers.runNixOSTest {
     assert containers.bazarr.networks == [ "app-bazarr" ];
     # qBittorrent does not run in this test, but it gets the same limits.
     assert pkgs.lib.all (option: builtins.elem option qbittorrent.extraOptions) [
-      "--user=1000:1000"
+      "--user=2108:2108"
+      "--group-add=2100"
       "--cap-drop=ALL"
       "--security-opt=no-new-privileges"
       "--read-only"
@@ -281,12 +282,22 @@ pkgs.testers.runNixOSTest {
           assert_blocked("bazarr", gateways["radarr"], 9696)
           nas.succeed("systemctl stop podman-radarr")
 
+      uids = {
+          "radarr": "2103",
+          "sonarr": "2104",
+          "lidarr": "2105",
+          "prowlarr": "2106",
+          "bazarr": "2107",
+          "qbittorrent": "2108",
+      }
+
       # Read the limits of the first process from the kernel, not from the options.
       def assert_limited(name):
+          uid = uids[name]
           pid = nas.succeed(f"podman inspect --format '{{{{.State.Pid}}}}' {name}").strip()
           status = dict(line.split(":", 1) for line in nas.succeed(f"cat /proc/{pid}/status").splitlines())
-          assert status["Uid"].split() == ["1000"] * 4, f"{name} runs as {status['Uid']}"
-          assert status["Gid"].split() == ["1000"] * 4, f"{name} runs as {status['Gid']}"
+          assert status["Uid"].split() == [uid] * 4, f"{name} runs as {status['Uid']}"
+          assert status["Gid"].split() == [uid] * 4, f"{name} runs as {status['Gid']}"
           for capabilities in ("CapPrm", "CapEff", "CapBnd", "CapInh", "CapAmb"):
               assert int(status[capabilities], 16) == 0, f"{name} has {capabilities} {status[capabilities]}"
           assert status["NoNewPrivs"].strip() == "1", f"{name} can get new privileges"
@@ -298,9 +309,12 @@ pkgs.testers.runNixOSTest {
           root = [options for _, target, _, options, *_ in mounts if target == "/"][-1]
           assert "ro" in root.split(","), f"{name} can write to its system files: {root}"
 
-      with subtest("The apps have a locked account"):
-          account = nas.succeed("getent passwd 1000").strip()
-          assert account.startswith("media-1000:x:1000:1000:") and account.endswith("/nologin"), account
+      with subtest("The apps have distinct locked accounts and a shared media group"):
+          for name, uid in uids.items():
+              account = nas.succeed(f"getent passwd {uid}").strip()
+              assert account.startswith(f"media-{uid}:x:{uid}:{uid}:") and account.endswith("/nologin"), (name, account)
+          group = nas.succeed("getent group 2100").strip()
+          assert group.startswith("media-2100:x:2100:"), group
 
       for name in ("prowlarr", "bazarr"):
           with subtest(f"{name} has no privileges"):
@@ -310,6 +324,7 @@ pkgs.testers.runNixOSTest {
       libraries = {"radarr": "movies", "sonarr": "tv", "lidarr": "music"}
       for service, library in libraries.items():
           with subtest(f"{service} copies read-only staging into its own library"):
+              uid = uids[service]
               nas.succeed(f"systemctl start podman-{service}")
               nas.succeed(f"podman exec {service} wget -q -T 5 -O - http://prowlarr:9696/ping | grep -qx pong")
               nas.succeed(f"podman exec {service} httpd -p {ports[service]} -h /data/{library}")
@@ -318,7 +333,7 @@ pkgs.testers.runNixOSTest {
               from_bazarr = f"podman exec bazarr wget -q -T 5 -O - http://{service}:{ports[service]}/private"
               if service != "lidarr":
                   nas.succeed(from_bazarr)
-              container = f"podman exec --user 1000:1000 {service}"
+              container = f"podman exec --user {uid}:{uid} {service}"
               nas.succeed(
                   f"{container} cp /data/downloads/source /data/{library}/imported"
               )
@@ -336,7 +351,7 @@ pkgs.testers.runNixOSTest {
               assert_limited(service)
               # These places stay writable, because the apps need them.
               nas.succeed(f"podman exec {service} touch /config/file /run/file /tmp/file")
-              nas.succeed(f"stat -c %u:%g /var/lib/torrent-stack/{service}/file | grep -qx 1000:1000")
+              nas.succeed(f"stat -c %u:%g /var/lib/torrent-stack/{service}/file | grep -qx {uid}:{uid}")
               nas.succeed(f"systemctl stop podman-{service}")
 
       with subtest("Managers start after a prune removes the unused networks"):
@@ -348,7 +363,7 @@ pkgs.testers.runNixOSTest {
       with subtest("default manager staging stays writable"):
           nas_writable.succeed("systemctl start podman-radarr")
           nas_writable.succeed(
-              "podman exec --user 1000:1000 radarr sh -c "
+              "podman exec --user 2103:2103 radarr sh -c "
               "'echo writable > /data/downloads/default-mode'"
           )
           nas_writable.succeed("grep -qx writable /var/lib/media/downloads/default-mode")
@@ -369,7 +384,7 @@ pkgs.testers.runNixOSTest {
           nas_pool.succeed("systemctl start torrent-stack-media-dirs.service")
           for subdir in ("downloads", "movies", "tv", "music"):
               nas_pool.succeed(f"test -d /tank/media/{subdir}")
-              nas_pool.succeed(f"stat -c '%a %u:%g' /tank/media/{subdir} | grep -qx '750 1000:1000'")
+              nas_pool.succeed(f"stat -c '%a %u:%g' /tank/media/{subdir} | grep -qx '2770 root:2100'")
 
           # Existing directories keep their ownership and mode.
           nas_pool.succeed("chmod 0770 /tank/media/movies && chown 2001:2002 /tank/media/movies")
