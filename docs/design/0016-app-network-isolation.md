@@ -137,6 +137,7 @@ Give each open problem one result: fix it, accept it with a reason, or keep the 
 | Bazarr | Subtitle files | Radarr, Sonarr, HTTPS | Change or delete movies and TV. Use the keys of Radarr and Sonarr. | Three medium advisories without a stable fix in 1.6.3. Write access to the video folders (`homelab-rw8.24`). Proposed: keep it off until the next stable version. |
 | Jellyfin | All media files and subtitles, metadata | HTTPS | Read all libraries. Change its accounts and history. It cannot change media. | No capability limits. With hardware transcoding, it can use the graphics device. |
 | Navidrome | Music files | Nothing | Read the music. Change its accounts and playlists. | None known |
+| Immich (`immich-server`, `immich-postgres`, `immich-valkey`, optional `immich-machine-learning`) | Uploaded photos, videos, EXIF/XMP metadata, and optional shared albums from household users | Internal `immich-internal` bridge to its own Postgres (`5432`), Valkey (`6379`), and optional ML (`3003`); DNS and TCP `443` only when `allowInternet = true` (default `false`) | Read or change household photos, accounts, and DB state. Cannot reach other apps or host loopback ports. | Pinned `v4.0.1` / `19-vectorchord1.5.0` / `valkey:9` digests in `config/images.json` (advisory Trivy scan on PR). `immich-postgres` keeps minimal entrypoint capabilities (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`). With VA-API enabled, `immich-server` can access `/dev/dri/renderD128`. Kept `enable = false` by default until bare-metal deploy. |
 
 Limits that apply to all apps:
 
@@ -165,7 +166,7 @@ Each step is one issue, and each needs an independent security review.
 1. **Built** in [app-networks.nix](../../modules/app-networks.nix), with the test [vm-app-networks.nix](../../tests/vm-app-networks.nix). Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
 2. **Built.** Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
 3. **Built.** Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
-4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.
+4. **Built (`homelab-4te.2`, `homelab-4te.3`).** Immich uses its own UI bridge (`immich-ui`, isolated by default) and internal database bridge (`immich-internal`, `internal = true`, `dns_enabled = false`), with no shared network to any other app.
 
 Do steps 1 to 3 before more apps are enabled.
 
