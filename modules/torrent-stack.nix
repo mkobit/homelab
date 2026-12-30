@@ -165,7 +165,10 @@ let
         poolRoot = lib.removeSuffix "/" dataPoolMountpoint;
       in
       lib.optionals (dataRootNorm == poolRoot || lib.hasPrefix "${poolRoot}/" dataRootNorm) (
-        [ poolRoot ] ++ lib.optional (dataRootNorm == "${poolRoot}/media") dataRootNorm
+        [ poolRoot ]
+        ++ lib.optional (
+          dataRootNorm == "${poolRoot}/media" || lib.hasPrefix "${poolRoot}/media/" dataRootNorm
+        ) "${poolRoot}/media"
       );
 
   mediaSubdirs =

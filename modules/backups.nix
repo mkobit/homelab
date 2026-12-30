@@ -89,19 +89,31 @@ let
     in
     normPath == normBase || lib.hasPrefix "${normBase}/" normPath;
 
+  isExcluded = target: excludes: builtins.any (ex: isSameOrChild ex target) excludes;
+
   includesDataset =
     dataset: job:
     let
       paths = job.paths or [ ];
+      excludes = job.exclude or [ ];
       datasetName = lib.removePrefix "${dataPoolName}/" dataset;
       roots = [
         defaultDataRoot
         cfg.prepare.stagingRoot
       ];
     in
-    builtins.any (root: builtins.any (path: isSameOrChild "${root}/${datasetName}" path) paths) roots;
+    builtins.any (
+      root:
+      let
+        target = "${root}/${datasetName}";
+      in
+      builtins.any (
+        path:
+        overlaps target path && !(isSameOrChild path target && path != target && isExcluded target excludes)
+      ) paths
+    ) roots;
 
-  isKeeperJob = name: name == "keepers" || lib.hasInfix "keeper" name;
+  isKeeperJob = name: name == "keepers" || lib.hasPrefix "keepers-" name;
 
   postgresPkg =
     if (config.services.postgresql.enable or false) then

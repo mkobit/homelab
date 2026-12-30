@@ -76,6 +76,28 @@ let
           exit 1
         fi
       done
+    ''
+    + lib.optionalString (cfg.keepersDir != null) (
+      let
+        keepersExpected = if cfg.keepersDir == "/" then "/" else lib.removeSuffix "/" cfg.keepersDir;
+      in
+      ''
+
+        if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
+           [[ "$keepers_resolved" != ${lib.escapeShellArg keepersExpected} || ! -d "$keepers_resolved" ]]; then
+          printf 'Jellyfin keepers directory must resolve to its configured directory: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+          exit 1
+        fi
+
+        if [[ "$keepers_resolved" == "$media_root" ||
+              "$keepers_resolved" == "''${media_root%/}/"* ||
+              "$media_root" == "''${keepers_resolved%/}/"* ]]; then
+          printf 'Jellyfin keepers directory overlaps the media root: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+          exit 1
+        fi
+      ''
+    )
+    + ''
 
       for state_path in ${lib.escapeShellArgs stateDirectories}; do
         if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
@@ -90,14 +112,18 @@ let
           printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
           exit 1
         fi
-      done
     ''
     + lib.optionalString (cfg.keepersDir != null) ''
-      if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
-         [[ ! -d "$keepers_resolved" ]]; then
-        printf 'Jellyfin keepers directory is unavailable: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+
+      if [[ "$resolved" == "$keepers_resolved" ||
+            "$resolved" == "''${keepers_resolved%/}/"* ||
+            "$keepers_resolved" == "''${resolved%/}/"* ]]; then
+        printf 'Jellyfin state directory overlaps the keepers directory: %s\n' "$state_path" >&2
         exit 1
       fi
+    ''
+    + ''
+      done
     ''
   );
 
