@@ -146,15 +146,17 @@ pkgs.testers.runNixOSTest {
             };
           };
 
-          virtualisation.oci-containers.containers = lib.genAttrs
-            [
-              "radarr"
-              "sonarr"
-              "lidarr"
-              "qbittorrent"
-              "prowlarr"
-            ]
-            (_: {
+          virtualisation.oci-containers.containers =
+            let
+              services = [
+                "radarr"
+                "sonarr"
+                "lidarr"
+                "qbittorrent"
+                "prowlarr"
+              ];
+            in
+            lib.genAttrs services (_: {
               autoStart = false;
               image = lib.mkForce "localhost/arr-media-path-fixture:test";
               imageFile = fixtureImage;
@@ -170,6 +172,7 @@ pkgs.testers.runNixOSTest {
       inherit (nodes.nas.virtualisation.oci-containers) containers;
       inherit (containers) prowlarr qbittorrent;
       poolServices = nodes.nas_pool.systemd.services;
+      prowlarrRequires = poolServices.podman-prowlarr.requires or [ ];
       pathSockets = pkgs.lib.filter (pkgs.lib.hasPrefix "app-path-") (
         builtins.attrNames nodes.nas.systemd.sockets
       );
@@ -187,10 +190,7 @@ pkgs.testers.runNixOSTest {
         "sonarr"
         "lidarr"
       ];
-    assert
-      !(builtins.elem "torrent-stack-media-dirs.service" (
-        poolServices.podman-prowlarr.requires or [ ]
-      ));
+    assert !(builtins.elem "torrent-stack-media-dirs.service" prowlarrRequires);
     # The full list of paths between apps (ADR 0016).
     assert
       pathSockets == [
