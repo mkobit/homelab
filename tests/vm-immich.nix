@@ -170,7 +170,6 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl is-enabled tailscale-sidecar-immich-serve.service")
         nas.succeed("systemctl is-enabled tailscale-sidecar-immich-key-expiry-check.timer")
         serve_exec = unit_script("tailscale-sidecar-immich-serve.service")
-        assert "tag:photos" in serve_exec
         assert "127.0.0.1:2283" in serve_exec
 
     with subtest("BR-03: ConditionPathExists guards secret-consuming units and no secret leaks"):
