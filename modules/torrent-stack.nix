@@ -7,7 +7,13 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.torrentStack;
+  owner = {
+    uid = cfg.puid;
+    gid = cfg.pgid;
+  };
+  limits = linuxserver.limits owner;
   vpnCfg = config.homelab.vpnNetns;
   vpnNs = vpnCfg.namespace;
   netnsPath = "/run/netns/${vpnNs}";
@@ -73,11 +79,7 @@ let
       }
     );
 
-  commonEnv = {
-    PUID = toString cfg.puid;
-    PGID = toString cfg.pgid;
-    TZ = cfg.timezone;
-  };
+  commonEnv.TZ = cfg.timezone;
 
   allEnvFiles =
     lib.optionals cfg.qbittorrent.enable cfg.qbittorrent.environmentFiles
@@ -103,6 +105,7 @@ let
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
           ("${cfg.dataRoot}/downloads:/data/downloads" + lib.optionalString svcCfg.readOnlyDownloads ":ro")
         ];
+        extraOptions = limits;
       };
     };
 
@@ -132,13 +135,13 @@ in
     puid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric UID passed to OCI containers via PUID.";
+      description = "Numeric UID of the app processes. It must own the config folders and be able to use the media folders.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
       default = 1000;
-      description = "Numeric GID passed to OCI containers via PGID.";
+      description = "Numeric GID of the app processes.";
     };
 
     timezone = lib.mkOption {
@@ -288,6 +291,8 @@ in
       vpnNetns.controlProxy.ports = controlPorts;
     };
 
+    users = linuxserver.account owner;
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -304,10 +309,18 @@ in
                 "${cfg.dataRoot}/downloads:/data/downloads"
                 "${resolvConfPath}:/etc/resolv.conf:ro"
               ];
-              extraOptions = [
-                "--network=ns:${netnsPath}"
-                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
-              ];
+              extraOptions =
+                linuxserver.limits (
+                  owner
+                  // {
+                    # File data in the page cache counts too.
+                    memory = "2g";
+                  }
+                )
+                ++ [
+                  "--network=ns:${netnsPath}"
+                  "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+                ];
             };
           }
           // lib.optionalAttrs cfg.prowlarr.enable {
@@ -324,10 +337,12 @@ in
               ports = lib.optional (
                 !prowlarrInVpn
               ) "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}";
-              extraOptions = lib.optionals prowlarrInVpn [
-                "--network=ns:${netnsPath}"
-                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
-              ];
+              extraOptions =
+                limits
+                ++ lib.optionals prowlarrInVpn [
+                  "--network=ns:${netnsPath}"
+                  "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+                ];
             };
           }
           // mkArrContainer "radarr" cfg.radarr "movies"
@@ -337,6 +352,15 @@ in
     };
 
     systemd = {
+      # The containers have no root user that can change the owner.
+      tmpfiles.rules =
+        map (name: "d ${cfg.configRoot}/${name} 0750 ${toString cfg.puid} ${toString cfg.pgid} -")
+          (
+            lib.attrNames managers
+            ++ lib.optional cfg.prowlarr.enable "prowlarr"
+            ++ lib.optional cfg.qbittorrent.enable "qbittorrent"
+          );
+
       services =
         lib.optionalAttrs cfg.qbittorrent.enable {
           podman-qbittorrent = {

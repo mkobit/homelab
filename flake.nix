@@ -164,6 +164,9 @@
             {
               imports = nasModules;
 
+              # An account with no fixed number, as a person can add it.
+              users.users.person.isNormalUser = true;
+
               # Verify storage options remain abstract before hardware procurement.
               assertions = [
                 {
@@ -181,6 +184,9 @@
             nas.wait_for_unit("multi-user.target")
             nas.succeed("nft list ruleset | grep -q '41641'")
             nas.succeed("podman --version")
+            # All media apps are off here, and their user number must be reserved.
+            nas.succeed("getent passwd 1000 | grep -q '^media-1000:'")
+            nas.succeed("id -u person | grep -vx 1000")
             nas.succeed("command -v zpool")
             nas.succeed("systemctl is-enabled smartd.service")
             nas.succeed("systemctl is-enabled tailscaled.service")

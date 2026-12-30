@@ -35,10 +35,9 @@ in
       };
       gnupg.sshKeyPaths = [ ];
       defaultSopsFile = lib.mkIf (cfg.defaultSopsFile != null) cfg.defaultSopsFile;
-      secrets = lib.mapAttrs (_: restartUnits: {
-        inherit (appCredentials) sopsFile;
-        inherit restartUnits;
-      }) (appCredentials.sopsSecrets or { });
+      secrets = lib.mapAttrs (_: secret: secret // { inherit (appCredentials) sopsFile; }) (
+        appCredentials.sopsSecrets or { }
+      );
     };
   };
 }

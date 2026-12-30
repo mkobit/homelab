@@ -10,7 +10,7 @@ Set the administrator and the API key of each app from sops, with no manual acco
 - `app_credentials.py setup APP --url URL --username NAME` creates the administrator through the API of the other apps. [scripts/app-credentials/app_credentials.py:setup_arr] [scripts/app-credentials/app_credentials.py:setup_jellyfin] [scripts/app-credentials/app_credentials.py:setup_navidrome]
 - `app_credentials.py generate` prints random secrets for all apps as YAML. It refuses to print to a terminal. [scripts/app-credentials/app_credentials.py:generate]
 - `prepare` and `setup` read the files `password` and `api-key` in `CREDENTIALS_DIRECTORY`. [scripts/app-credentials/app_credentials.py:read_secret]
-- `test-images.sh APP` tests one app with its pinned image in Docker. [scripts/app-credentials/test-images.sh:start]
+- `test-images.sh APP` tests one app with its pinned image in Docker, with the same limits as on the NAS. [scripts/app-credentials/test-images.sh:start]
 
 ## Invariants
 
