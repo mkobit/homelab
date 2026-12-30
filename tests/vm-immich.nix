@@ -22,56 +22,25 @@ pkgs.testers.runNixOSTest {
 
   nodes = {
     nas =
-      { config, lib, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         evalWith =
           extra:
-          (lib.evalModules {
+          (import "${pkgs.path}/nixos/lib/eval-config.nix" {
+            inherit (pkgs.stdenv.hostPlatform) system;
             modules = baseModules ++ [
               {
-                options.users.groups = lib.mkOption {
-                  type = lib.types.attrsOf (
-                    lib.types.submodule {
-                      options.gid = lib.mkOption {
-                        type = lib.types.nullOr lib.types.int;
-                        default = null;
-                      };
-                    }
-                  );
-                  default = {
-                    render.gid = 303;
-                    video.gid = 26;
-                  };
-                };
-                options.virtualisation = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = { };
-                };
-                options.environment.etc = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = { };
-                };
-                options.systemd = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = { };
-                };
-                options.services.restic.backups = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = { };
-                };
-                options.assertions = lib.mkOption {
-                  type = lib.types.listOf lib.types.anything;
-                  default = [ ];
-                };
-                config = {
-                  networking.firewall.filterForward = true;
-                  homelab = {
-                    immich = {
-                      enable = true;
-                    }
-                    // extra;
-                    backups.enable = false;
-                  };
+                homelab = {
+                  immich = {
+                    enable = true;
+                  }
+                  // extra;
+                  backups.enable = false;
                 };
               }
             ];
