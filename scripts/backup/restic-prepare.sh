@@ -6,12 +6,15 @@ set -Eeuo pipefail
 PG_DUMP_BIN="${PG_DUMP_BIN:-pg_dump}"
 PG_RESTORE_BIN="${PG_RESTORE_BIN:-pg_restore}"
 SYSTEMCTL_BIN="${SYSTEMCTL_BIN:-systemctl}"
+TIMEOUT_BIN="${TIMEOUT_BIN:-timeout}"
 
 APP_SERVICE="${APP_SERVICE:-immich-server}"
 DB_NAME="${DB_NAME:-immich}"
 DUMP_DIR="${DUMP_DIR:-/var/backups/db}"
 DUMP_FILE="${DUMP_FILE:-${DUMP_DIR}/immich.dump}"
 PART_FILE="${DUMP_FILE}.part"
+PG_DUMP_LOCK_WAIT_TIMEOUT="${PG_DUMP_LOCK_WAIT_TIMEOUT:-30000}"
+PG_DUMP_TIMEOUT="${PG_DUMP_TIMEOUT:-300}"
 
 SERVICE_STOPPED=0
 
@@ -53,18 +56,29 @@ main() {
     require_cmd "$PG_DUMP_BIN"
     require_cmd "$PG_RESTORE_BIN"
     require_cmd "$SYSTEMCTL_BIN"
+    require_cmd "$TIMEOUT_BIN"
+
+    if ! [[ "$PG_DUMP_LOCK_WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+        die "PG_DUMP_LOCK_WAIT_TIMEOUT must be a positive integer in milliseconds: ${PG_DUMP_LOCK_WAIT_TIMEOUT}"
+    fi
+    if ! [[ "$PG_DUMP_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+        die "PG_DUMP_TIMEOUT must be a positive integer in seconds: ${PG_DUMP_TIMEOUT}"
+    fi
 
     mkdir -p "$DUMP_DIR"
     rm -f "$PART_FILE"
 
     trap cleanup_and_restart EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
 
     log "Stopping service: ${APP_SERVICE}"
     "$SYSTEMCTL_BIN" stop "$APP_SERVICE"
     SERVICE_STOPPED=1
 
-    log "Dumping database ${DB_NAME} to ${PART_FILE}"
-    "$PG_DUMP_BIN" -Fc -f "$PART_FILE" "$DB_NAME"
+    log "Dumping database ${DB_NAME} to ${PART_FILE} (lock wait timeout: ${PG_DUMP_LOCK_WAIT_TIMEOUT}ms, timeout: ${PG_DUMP_TIMEOUT}s)"
+    "$TIMEOUT_BIN" --kill-after=10 "$PG_DUMP_TIMEOUT" \
+        "$PG_DUMP_BIN" -Fc --lock-wait-timeout="$PG_DUMP_LOCK_WAIT_TIMEOUT" -f "$PART_FILE" "$DB_NAME"
 
     log "Verifying dump integrity with pg_restore --list"
     "$PG_RESTORE_BIN" --list "$PART_FILE" >/dev/null
