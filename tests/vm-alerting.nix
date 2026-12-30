@@ -362,6 +362,27 @@ pkgs.testers.runNixOSTest {
         nas.fail("systemctl start sanoid-snapshot-check.service")
         wait_for_request("sanoid-snapshot-check.service")
 
+    with subtest("sanoid.service runs as DynamicUser oneshot and creates all snapshots before returning"):
+        assert nas.succeed("systemctl show -p Type --value sanoid.service").strip() == "oneshot"
+        assert nas.succeed("systemctl show -p DynamicUser --value sanoid.service").strip() == "yes"
+        nas.succeed("truncate -s 256M /var/lib/sanoid-tank.img")
+        nas.succeed("zpool create tank /var/lib/sanoid-tank.img")
+        for dataset in ("photos", "music", "documents", "media", "keepers"):
+            nas.succeed(f"zfs create tank/{dataset}")
+        # Clear cache left by the earlier missing-snapshot check when tank did not exist yet.
+        nas.succeed("rm -rf /var/cache/sanoid /var/cache/private/sanoid")
+        # No --wait flag: Type=oneshot must block until sanoid has created all snapshots.
+        nas.succeed("systemctl start sanoid.service")
+        snapshots = nas.succeed("zfs list -H -t snapshot -o name")
+        for dataset in ("photos", "music", "documents", "media", "keepers"):
+            assert f"tank/{dataset}@autosnap_" in snapshots, (
+                f"Expected sanoid snapshot for tank/{dataset}, got:\n{snapshots}"
+            )
+            assert nas.succeed(f"zfs allow tank/{dataset}").strip() == "", (
+                f"Expected zfs allow delegation to be cleaned up on tank/{dataset}"
+            )
+        nas.succeed("systemctl start sanoid-snapshot-check.service")
+
     with subtest("A failed disk monitor sends an alert"):
         # The VM has no SMART disk, so smartd fails.
         nas.fail("systemctl start smartd.service")
