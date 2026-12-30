@@ -69,14 +69,6 @@ let
     in
     builtins.any (suffix: normalized == suffix || lib.hasSuffix suffix normalized) forbiddenRoots;
 
-  isSameOrChild =
-    base: path:
-    let
-      normBase = lib.removeSuffix "/" base;
-      normPath = lib.removeSuffix "/" path;
-    in
-    normPath == normBase || lib.hasPrefix "${normBase}/" normPath;
-
   includesDataset =
     dataset: job:
     let
@@ -87,9 +79,9 @@ let
         cfg.prepare.stagingRoot
       ];
     in
-    builtins.any (root: builtins.any (path: isSameOrChild "${root}/${datasetName}" path) paths) roots;
+    builtins.any (root: builtins.any (path: overlaps "${root}/${datasetName}" path) paths) roots;
 
-  isKeeperJob = name: name == "keepers" || lib.hasInfix "keeper" name;
+  isKeeperJob = name: name == "keepers" || lib.hasPrefix "keepers-" name;
 
   postgresPkg =
     if (config.services.postgresql.enable or false) then
