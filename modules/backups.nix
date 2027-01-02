@@ -18,6 +18,12 @@ let
 
   navidromeDataDir = config.homelab.navidrome.dataDir or "/var/lib/navidrome";
 
+  immichStateDir = config.homelab.immich.stateDir or "/var/lib/immich";
+
+  immichUploadLocation = config.homelab.immich.uploadLocation or "${defaultDataRoot}/photos";
+
+  dbContainer = lib.optionalString (cfg.prepare.dbContainer != null) cfg.prepare.dbContainer;
+
   stagedDatasets = lib.optionals cfg.prepare.enable cfg.prepare.zfsDatasets;
 
   # Mount target of a dataset snapshot: <stagingRoot>/<dataset name without the pool>.
@@ -51,6 +57,12 @@ let
     "/downloads"
     "/subtitles"
     "/bazarr"
+    "${immichStateDir}/postgres"
+    "${immichStateDir}/valkey"
+    "${immichStateDir}/ml-cache"
+    "${immichStateDir}/thumbs"
+    "${immichStateDir}/encoded-video"
+    "${immichUploadLocation}/upload/backups"
   ];
 
   # A later mount must not cover an earlier one: no duplicate paths, and no child before its parent.
@@ -68,6 +80,40 @@ let
       normalized = lib.removeSuffix "/" path;
     in
     builtins.any (suffix: normalized == suffix || lib.hasSuffix suffix normalized) forbiddenRoots;
+
+  isSameOrChild =
+    base: path:
+    let
+      normBase = lib.removeSuffix "/" base;
+      normPath = lib.removeSuffix "/" path;
+    in
+    normPath == normBase || lib.hasPrefix "${normBase}/" normPath;
+
+  isExcluded = target: excludes: builtins.any (ex: isSameOrChild ex target) excludes;
+
+  includesDataset =
+    dataset: job:
+    let
+      paths = job.paths or [ ];
+      excludes = job.exclude or [ ];
+      datasetName = lib.removePrefix "${dataPoolName}/" dataset;
+      roots = [
+        defaultDataRoot
+        cfg.prepare.stagingRoot
+      ];
+    in
+    builtins.any (
+      root:
+      let
+        target = "${root}/${datasetName}";
+      in
+      builtins.any (
+        path:
+        overlaps target path && !(isSameOrChild path target && path != target && isExcluded target excludes)
+      ) paths
+    ) roots;
+
+  isKeeperJob = name: name == "keepers" || lib.hasPrefix "keepers-" name;
 
   postgresPkg =
     if (config.services.postgresql.enable or false) then
@@ -177,7 +223,8 @@ let
       pkgs.systemd
       pkgs.util-linux
       pkgs.zfs
-    ];
+    ]
+    ++ lib.optional (cfg.prepare.dbContainer != null) pkgs.podman;
     # Check the mounts first, so a missing pool does not stop the application service.
     text =
       lib.optionalString mountCheckNeeded mountCheck + lib.optionalString cfg.prepare.enable dumpAndStage;
@@ -223,8 +270,12 @@ let
   postgresDumpAndStage = ''
     export APP_SERVICE=${lib.escapeShellArg cfg.prepare.appService}
     export DB_NAME=${lib.escapeShellArg cfg.prepare.dbName}
+    export DB_USER=${lib.escapeShellArg cfg.prepare.dbUser}
+    export DB_CONTAINER=${lib.escapeShellArg dbContainer}
     export DUMP_DIR=${lib.escapeShellArg cfg.prepare.dumpDir}
     export DUMP_FILE=${lib.escapeShellArg cfg.prepare.dumpFile}
+    export PG_DUMP_LOCK_WAIT_TIMEOUT=${lib.escapeShellArg (toString cfg.prepare.pgDumpLockWaitTimeout)}
+    export PG_DUMP_TIMEOUT=${lib.escapeShellArg (toString cfg.prepare.pgDumpTimeout)}
 
     ${pkgs.bash}/bin/bash ${../scripts/backup/restic-prepare.sh} ${stageCommand}
   '';
@@ -305,6 +356,14 @@ in
           # The dump in prepare.dumpDir replaces the live database.
           "${navidromeDataDir}/navidrome.db*"
           "${navidromeDataDir}/cache"
+          # Immich NVMe database, cache, and internal backup directories (ADR 0009, BR-05).
+          "${immichStateDir}/postgres"
+          "${immichStateDir}/valkey"
+          "${immichStateDir}/ml-cache"
+          "${immichStateDir}/thumbs"
+          "${immichStateDir}/encoded-video"
+          "${immichUploadLocation}/upload/backups"
+          "${cfg.prepare.stagingRoot}/photos/upload/backups"
         ];
       defaultText = lib.literalMD "`media` below the data pool mount point, below `prepare.stagingRoot`, and below `/var/lib`, then the Bazarr state and the live Navidrome database and cache";
       description = "Paths excluded from offsite backup (BR-05, ADR 0004). Use absolute paths, because a relative or `**` pattern can skip personal folders without a message.";
@@ -368,6 +427,18 @@ in
         description = "PostgreSQL database name to dump.";
       };
 
+      dbUser = lib.mkOption {
+        type = lib.types.str;
+        default = "immich";
+        description = "PostgreSQL user used for pg_dump.";
+      };
+
+      dbContainer = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional Podman container running PostgreSQL. When set, restic-prepare runs pg_dump and pg_restore via podman exec so client and server versions match (ADR 0009).";
+      };
+
       dumpDir = lib.mkOption {
         type = lib.types.str;
         default = "/var/backups/db";
@@ -378,6 +449,18 @@ in
         type = lib.types.str;
         default = "/var/backups/db/immich.dump";
         description = "Target file path for the verified PostgreSQL custom-format dump.";
+      };
+
+      pgDumpLockWaitTimeout = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 30000;
+        description = "Maximum time in milliseconds that pg_dump waits for table locks before aborting and restarting appService.";
+      };
+
+      pgDumpTimeout = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 300;
+        description = "Maximum wall-clock time in seconds for pg_dump before it is terminated and appService is restarted.";
       };
 
       zfsDatasets = lib.mkOption {
@@ -460,6 +543,24 @@ in
       {
         assertion = !(builtins.any isForbiddenPath cfg.paths);
         message = "homelab.backups.paths must not include replaceable media or download roots (/media, /movies, /tv, /downloads, /subtitles, /bazarr) (BR-05)";
+      }
+      {
+        assertion =
+          !(lib.elem "${dataPoolName}/media" cfg.prepare.zfsDatasets)
+          && !(lib.any (includesDataset "${dataPoolName}/media") (
+            lib.attrValues config.services.restic.backups
+          ));
+        message = "No restic backup job may include ${dataPoolName}/media (BR-05, ADR 0004)";
+      }
+      {
+        assertion =
+          !(lib.elem "${dataPoolName}/keepers" cfg.prepare.zfsDatasets)
+          && lib.all (
+            name:
+            isKeeperJob name
+            || !(includesDataset "${dataPoolName}/keepers" config.services.restic.backups.${name})
+          ) (lib.attrNames config.services.restic.backups);
+        message = "Only a keeper backup job may include ${dataPoolName}/keepers (BR-05, ADR 0004)";
       }
       {
         assertion = lib.all (

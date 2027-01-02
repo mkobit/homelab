@@ -109,13 +109,17 @@ jobs:
             .#checks.x86_64-linux.vm-tailscale \
             .#checks.x86_64-linux.vm-tailscale-sidecar \
             .#checks.x86_64-linux.vm-harness \
+            .#checks.x86_64-linux.vm-immich \
             .#checks.x86_64-linux.vm-jellyfin \
             .#checks.x86_64-linux.vm-bazarr \
             .#checks.x86_64-linux.vm-navidrome \
             .#checks.x86_64-linux.vm-alerting \
             .#checks.x86_64-linux.vm-backup-restore \
+            .#checks.x86_64-linux.vm-e2e-backup-restore-dms \
+            .#checks.x86_64-linux.vm-app-credentials \
             .#checks.x86_64-linux.vm-app-networks \
             .#checks.x86_64-linux.vm-arr-media-paths \
             .#checks.x86_64-linux.vm-torrent-vpn \
             .#checks.x86_64-linux.vm-deploy-rollback \
+            .#checks.x86_64-linux.vm-full-stack \
             --print-build-logs

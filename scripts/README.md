@@ -2,8 +2,9 @@
 
 ## Overview
 
-Bash scripts for backups, repository policy, Tailscale, and the VPN.
+Bash and Python scripts for app credentials, backups, repository policy, Tailscale, and the VPN.
 
+- [app-credentials](app-credentials/README.md): administrators and API keys from sops.
 - [backup](backup/README.md): database dump and restore drill.
 - [ci](ci/README.md): repository policy checks and their tests.
 - [tailscale](tailscale/README.md): key-expiry check.
@@ -11,7 +12,7 @@ Bash scripts for backups, repository policy, Tailscale, and the VPN.
 
 ## Interface
 
-- NixOS modules run the backup prepare, key-expiry, and IP leak scripts. [modules/backups.nix:restic-prepare.sh] [modules/tailscale.nix:check-key-expiry.sh] [modules/torrent-stack.nix:check-ip-leak.sh]
+- NixOS modules run the app credentials, backup prepare, key-expiry, and IP leak scripts. [modules/app-credentials.nix:app_credentials.py] [modules/backups.nix:restic-prepare.sh] [modules/tailscale.nix:check-key-expiry.sh] [modules/torrent-stack.nix:check-ip-leak.sh]
 
 ## Invariants
 

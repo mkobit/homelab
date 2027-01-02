@@ -113,6 +113,58 @@ assert lib.any (lib.hasInfix "different number") (failures {
     two = app 110;
   };
 });
+# Both paths would have the unit name app-path-a-b-c.
+assert lib.any (lib.hasInfix "different unit name") (failures {
+  homelab.appNetworks = {
+    apps = {
+      a = app 110;
+      b-c = app 111;
+      a-b = app 112;
+      c = app 113;
+    };
+    paths = [
+      {
+        source = "a";
+        destination = "b-c";
+      }
+      {
+        source = "a-b";
+        destination = "c";
+      }
+    ];
+  };
+});
+# An app without a number must stay in one network namespace.
+assert lib.all
+  (
+    { bad, options }:
+    bad == (
+      failures {
+        homelab.appNetworks.apps.unlisted = {
+          number = null;
+          port = 9110;
+        };
+        virtualisation.oci-containers.containers.unlisted = {
+          image = fixtureName;
+        }
+        // options;
+      } != [ ]
+    )
+  )
+  [
+    {
+      bad = false;
+      options.extraOptions = [ "--network=ns:/run/netns/vpn" ];
+    }
+    {
+      bad = true;
+      options = { };
+    }
+    {
+      bad = true;
+      options.networks = [ "own" ];
+    }
+  ];
 
 pkgs.testers.runNixOSTest {
   name = "homelab-app-networks";
@@ -180,6 +232,10 @@ pkgs.testers.runNixOSTest {
     def fetch(source, host, port):
         return f"podman exec {source} wget -q -T 1 -O - http://{host}:{port}/"
 
+    # Open a TCP connection only, because an HTTP error also makes wget fail.
+    def connect(address, port):
+        return f"nc -z -w 1 {address} {port}"
+
     # Fail the connection, and prove that its packets arrived at the firewall.
     def assert_blocked(source, address, port, interface=None, command=None):
         nas.succeed(
@@ -187,7 +243,7 @@ pkgs.testers.runNixOSTest {
             "add chain inet probe pre { type filter hook prerouting priority -350; }; "
             f"add rule inet probe pre iifname {interface or f"br-{source}"} ip daddr {address} tcp dport {port} counter'"
         )
-        nas.fail(command or fetch(source, address, port))
+        nas.fail(command or f"podman exec {source} {connect(address, port)}")
         rules = json.loads(nas.succeed("nft --json list table inet probe"))["nftables"]
         packets = [
             part["counter"]["packets"] for item in rules for part in item.get("rule", {}).get("expr", []) if "counter" in part
@@ -195,7 +251,9 @@ pkgs.testers.runNixOSTest {
         assert sum(packets) > 0, f"No packet from {source} to {address}:{port} arrived"
 
     with subtest("The listed path works with the name of the destination"):
-        assert "beta-ok" in nas.succeed(fetch("alpha", "beta", 9112))
+        # The first connection also starts the proxy.
+        assert "beta-ok" in nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
+        nas.succeed(f"podman exec alpha {connect('beta', 9112)}")
 
     with subtest("All other paths are closed: other apps, the reverse direction, and other ports"):
         for source in ports:
@@ -213,8 +271,9 @@ pkgs.testers.runNixOSTest {
         assert_blocked("alpha", gateways["alpha"], 9200)
 
     with subtest("Apps do not know the names of other apps"):
+        # Control: the DNS server of the network answers.
+        nas.succeed("podman exec alpha timeout 5 nslookup alpha | grep -F 10.89.111.")
         for source, name in [("alpha", "gamma"), ("beta", "alpha"), ("gamma", "beta")]:
-            nas.fail(fetch(source, name, ports[name]))
             nas.fail(f"podman exec {source} timeout 5 nslookup {name} | grep -F 10.89.{ports[name] - 9000}.")
             nas.fail(f"podman exec {source} grep -w {name} /etc/hosts")
 
@@ -222,7 +281,7 @@ pkgs.testers.runNixOSTest {
         assert_blocked(
             "default", gateways["alpha"], 9112, "podman0",
             "podman run --rm --pull never localhost/app-network-fixture:test "
-            f"wget -q -T 1 -O - http://{gateways['alpha']}:9112/",
+            + connect(gateways["alpha"], 9112),
         )
 
     with subtest("A port that a container publishes on a host address is closed to other apps"):
@@ -285,5 +344,23 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl start nftables.service")
         nas.wait_for_unit("app-path-alpha-beta.socket")
         nas.wait_until_succeeds(fetch("alpha", "beta", 9112), timeout=30)
+
+    with subtest("BR-01, BR-02: host dhcpcd denies Podman veth and app bridge interfaces"):
+        dhcpcd_conf_path = nas.succeed(
+            "systemctl show -p ExecStart --value dhcpcd.service | grep -oE '/nix/store/[^ ;]+dhcpcd[.]conf'"
+        ).strip()
+        dhcpcd_conf = nas.succeed(f"cat {dhcpcd_conf_path}")
+        denied = set()
+        for line in dhcpcd_conf.splitlines():
+            if line.startswith("denyinterfaces "):
+                denied.update(line.split()[1:])
+        for pattern in ("veth*", "podman*", "br-*", "br-alpha", "br-beta", "br-gamma"):
+            assert pattern in denied, f"Expected {pattern!r} in denyinterfaces, got: {sorted(denied)!r}"
+        if nas.execute("systemctl is-active --quiet dhcpcd.service")[0] == 0:
+            dhcpcd_log = nas.succeed("journalctl -u dhcpcd.service --no-pager")
+            for iface in ("veth", "podman0", "br-alpha", "br-beta", "br-gamma"):
+                assert f"{iface}" not in dhcpcd_log, (
+                    f"Expected dhcpcd to ignore {iface}, got log:\n{dhcpcd_log}"
+                )
   '';
 }

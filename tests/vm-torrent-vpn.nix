@@ -4,6 +4,7 @@
   firewallModule ? ../modules/firewall.nix,
   vpnNetnsModule ? ../modules/vpn-netns.nix,
   torrentStackModule ? ../modules/torrent-stack.nix,
+  tailscaleSidecarModule ? ../modules/tailscale-sidecar.nix,
   alertingModule ? ../modules/alerting.nix,
 }:
 
@@ -23,14 +24,36 @@ pkgs.testers.runNixOSTest {
 
   nodes = {
     nas =
-      { lib, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       {
         imports = [
           firewallModule
           vpnNetnsModule
           torrentStackModule
+          tailscaleSidecarModule
           alertingModule
         ];
+
+        assertions =
+          map
+            (svc: {
+              assertion =
+                config.homelab.tailscaleSidecars.${svc}.upstreamHost == "127.0.0.1"
+                && config.homelab.tailscaleSidecars.${svc}.tags == [ "tag:admin-apps" ];
+              message = "${svc} sidecar must use 127.0.0.1 and tag:admin-apps";
+            })
+            [
+              "qbittorrent"
+              "prowlarr"
+              "radarr"
+              "sonarr"
+              "lidarr"
+            ];
 
         virtualisation.vlans = [
           1
@@ -64,11 +87,18 @@ pkgs.testers.runNixOSTest {
 
           torrentStack = {
             enable = true;
-            qbittorrent.enable = true;
+            qbittorrent = {
+              enable = true;
+              tailscaleSidecar.enable = true;
+            };
             prowlarr = {
               enable = true;
               useVpnNamespace = true;
+              tailscaleSidecar.enable = true;
             };
+            radarr.tailscaleSidecar.enable = true;
+            sonarr.tailscaleSidecar.enable = true;
+            lidarr.tailscaleSidecar.enable = true;
             leakCheck = {
               enable = true;
               ipCheckUrl = "http://192.168.2.1:8081/ip";
@@ -80,14 +110,21 @@ pkgs.testers.runNixOSTest {
           # Prevent offline VM boot from attempting OCI image pulls from lscr.io.
           services = {
             podman-qbittorrent = {
-              wantedBy = lib.mkForce [ ];
+              wantedBy = lib.mkForce [ "wg-netns.service" ];
               # Record when the real unit dependencies allow startup, then skip the OCI pull.
               serviceConfig.ExecCondition = pkgs.writeShellScript "check-qbittorrent-startup" ''
                 touch /run/qbittorrent-startup-allowed
                 exit 1
               '';
             };
-            podman-prowlarr.wantedBy = lib.mkForce [ ];
+            podman-prowlarr = {
+              wantedBy = lib.mkForce [ "wg-netns.service" ];
+              # Record when the real unit dependencies allow startup, then skip the OCI pull.
+              serviceConfig.ExecCondition = pkgs.writeShellScript "check-prowlarr-startup" ''
+                touch /run/prowlarr-startup-allowed
+                exit 1
+              '';
+            };
             podman-radarr.wantedBy = lib.mkForce [ ];
             podman-sonarr.wantedBy = lib.mkForce [ ];
             podman-lidarr.wantedBy = lib.mkForce [ ];
@@ -96,7 +133,6 @@ pkgs.testers.runNixOSTest {
           tmpfiles.rules = [
             "d /var/lib/media/downloads 0755 root root -"
             "d /var/lib/media/movies 0755 root root -"
-            "d /var/lib/torrent-stack/radarr 0755 root root -"
           ];
 
           # The test controls when the leak check starts.
@@ -252,11 +288,19 @@ pkgs.testers.runNixOSTest {
         "chmod 600 /run/wg-vpn.conf"
     )
 
-    with subtest("Torrent startup waits for a reachable WireGuard peer"):
+    with subtest("Torrent startup waits for a reachable WireGuard peer and recovers via retry"):
         nas.fail("systemctl start podman-qbittorrent.service")
         nas.fail("test -e /run/qbittorrent-startup-allowed")
+        nas.fail("test -e /run/prowlarr-startup-allowed")
         nas.fail("ip -n vpn link show dev wg0")
         nas.fail("systemctl is-active --quiet qbt-control-proxy.socket")
+        assert nas.succeed("systemctl show -p Restart --value wg-netns.service").strip() == "on-failure"
+        assert nas.succeed("systemctl show -p StartLimitBurst --value wg-netns.service").strip() == "4"
+        assert nas.succeed("systemctl show -p RestartPreventExitStatus --value wg-netns.service").strip() == "78"
+        nas.wait_until_succeeds(
+            "test \"$(systemctl show -p NRestarts --value wg-netns.service)\" -ge 1",
+            timeout=30,
+        )
         nas.succeed(f"curl --fail --max-time 5 http://{peer_wan_ip}:8081/ip")
 
         vpn_peer.succeed(
@@ -266,13 +310,17 @@ pkgs.testers.runNixOSTest {
             "ip addr add 10.200.0.1/24 dev wg0\n"
             "ip link set wg0 up"
         )
-        nas.succeed("systemctl start podman-qbittorrent.service")
-        nas.wait_for_unit("wg-netns.service")
-        nas.succeed("test -e /run/qbittorrent-startup-allowed")
+        # Do not start podman-qbittorrent manually; the bounded retry brings up wg-netns and dependents.
+        nas.wait_for_unit("wg-netns.service", timeout=90)
+        nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
+        nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
+        nas.wait_for_unit("qbt-control-proxy.socket")
 
     with subtest("torrentStack systemd unit wiring"):
-        nas.fail("systemctl cat podman-bazarr.service")
-        for unit in ["podman-qbittorrent.service", "podman-prowlarr.service"]:
+        for unit, memory, uid in [
+            ("podman-qbittorrent.service", "2g", "2108"),
+            ("podman-prowlarr.service", "1g", "2106"),
+        ]:
             binds_to = nas.succeed(f"systemctl show -p BindsTo --value {unit}").strip()
             assert "wg-netns.service" in binds_to, (
                 f"Expected wg-netns.service in {unit} BindsTo, got: {binds_to!r}"
@@ -286,6 +334,14 @@ pkgs.testers.runNixOSTest {
             assert "--sysctl=net.ipv6.conf.all.disable_ipv6=1" in unit_script, (
                 f"Expected --sysctl=net.ipv6.conf.all.disable_ipv6=1 in {unit} ({exec_path})"
             )
+            for limit in [
+                f"--user={uid}:{uid}",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--read-only",
+                f"--memory={memory}",
+            ]:
+                assert limit in unit_script, f"Expected {limit} in {unit} ({exec_path})"
 
     # Print a marker and keep the connection open. Listen on all addresses, as the real apps do.
     def serve(machine, name, port, properties=""):
@@ -319,15 +375,16 @@ pkgs.testers.runNixOSTest {
     with subtest("Managers and host processes reach the control listeners"):
         for port in [8080, 9696]:
             nas.succeed(connect("127.0.0.1", port))
-            nas.succeed(connect("10.89.98.1", port, radarr))
+            nas.succeed(connect("10.89.103.1", port, radarr))
+        nas.succeed(connect("qbittorrent", 8080, radarr))
+        nas.succeed(connect("prowlarr", 9696, radarr))
 
     with subtest("Other bridges, LAN, WAN, and VPN peers cannot reach the control listeners"):
-        # The podman-arr container has the same network as default-mode Prowlarr.
-        for network, interface in [("podman-arr", "podman-arr"), ("podman", "podman0")]:
-            assert_blocked(nas, interface, "10.89.98.1", 8080, f"{run_fixture} {network} {fixture_image}")
+        for network, interface in [("app-sonarr", "br-sonarr"), ("podman", "podman0")]:
+            assert_blocked(nas, interface, "10.89.103.1", 8080, f"{run_fixture} {network} {fixture_image}")
         for gateway, peer_if, nas_if in [("192.168.1.1", "eth2", "eth1"), ("192.168.2.2", "eth1", "eth2")]:
-            vpn_peer.succeed(f"ip route replace 10.89.98.1/32 via {gateway} dev {peer_if}")
-            assert_blocked(vpn_peer, nas_if, "10.89.98.1", 8080)
+            vpn_peer.succeed(f"ip route replace 10.89.103.1/32 via {gateway} dev {peer_if}")
+            assert_blocked(vpn_peer, nas_if, "10.89.103.1", 8080)
         assert_blocked(vpn_peer, "wg0", "10.200.0.2", 8080, netns="ip netns exec vpn")
 
     with subtest("Manager egress is limited to TCP 443 on public addresses"):
@@ -341,7 +398,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed(connect(public_ip, 443, radarr))
         for address, port in [(public_ip, 8443), *((ip, 443) for ip in private_ips)]:
             nas.succeed(connect(address, port))
-            assert_blocked(nas, "podman-arr", address, port, radarr)
+            assert_blocked(nas, "br-radarr", address, port, radarr)
 
     with subtest("IPv6 disabled in netns/vpn"):
         assert nas.succeed("ip netns exec vpn sysctl -n net.ipv6.conf.all.disable_ipv6").strip() == "1"
@@ -403,7 +460,7 @@ pkgs.testers.runNixOSTest {
         nas.succeed("systemctl is-active --quiet fake-qbt.service")
         nas.wait_until_fails("systemctl is-active --quiet held-stream.service", timeout=10)
         nas.fail(connect("127.0.0.1", 8080))
-        nas.fail(connect("10.89.98.1", 8080, radarr))
+        nas.fail(connect("10.89.103.1", 8080, radarr))
         # The leak check is skipped, and it does not start the VPN.
         nas.succeed("systemctl start vpn-ip-leak-check.service")
         nas.wait_until_succeeds("journalctl -u vpn-ip-leak-check | grep -q \"Skipped due to 'exec-condition'\"", timeout=30)
@@ -429,15 +486,65 @@ pkgs.testers.runNixOSTest {
         )
 
     with subtest("The control listeners return with the VPN"):
+        # Earlier subtests already triggered 3+ starts inside the 5-minute StartLimitBurst window.
+        nas.succeed("systemctl reset-failed wg-netns.service || true")
         nas.succeed("systemctl start wg-netns.service")
-        nas.succeed(connect("10.89.98.1", 8080, radarr))
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
+
+    with subtest("qBittorrent and Prowlarr recover after a failed VPN restart"):
+        nas.succeed("rm -f /run/qbittorrent-startup-allowed /run/prowlarr-startup-allowed")
+        vpn_peer.succeed("ip link del wg0")
+        nas.fail("systemctl restart wg-netns.service")
+        nas.fail("test -e /run/qbittorrent-startup-allowed")
+        nas.fail("test -e /run/prowlarr-startup-allowed")
+        vpn_peer.succeed(
+            "ip link add wg0 type wireguard\n"
+            "wg setconf wg0 /run/wg-peer.conf\n"
+            "ip addr add 10.200.0.1/24 dev wg0\n"
+            "ip link set wg0 up"
+        )
+        nas.succeed("systemctl reset-failed wg-netns.service || true")
+        nas.succeed("systemctl start wg-netns.service")
+        nas.wait_for_unit("wg-netns.service")
+        nas.wait_for_unit("qbt-control-proxy.socket")
+        nas.wait_until_succeeds("test -e /run/qbittorrent-startup-allowed", timeout=30)
+        nas.wait_until_succeeds("test -e /run/prowlarr-startup-allowed", timeout=30)
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
+
+    with subtest("Tailscale sidecars wire loopback upstreams for torrentStack services"):
+        expected_sidecars = {
+            "qbittorrent": 8080,
+            "prowlarr": 9696,
+            "radarr": 7878,
+            "sonarr": 8989,
+            "lidarr": 8686,
+        }
+        for svc, port in expected_sidecars.items():
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}.service")
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}-serve.service")
+            nas.wait_for_unit(f"tailscale-sidecar-{svc}-key-expiry-check.timer")
+            nas.succeed(f"systemctl is-enabled tailscale-sidecar-{svc}.service")
+            nas.succeed(f"test -S /run/tailscale-sidecar-{svc}/tailscaled.sock")
+            serve_exec = nas.succeed(
+                f"systemctl show -p ExecStart --value tailscale-sidecar-{svc}-serve.service"
+            )
+            serve_script = serve_exec.split(";")[0].strip().split("path=")[1].split()[0]
+            content = nas.succeed(f"cat {serve_script}")
+            assert f"http://127.0.0.1:{port}" in content, (
+                f"Expected loopback upstream http://127.0.0.1:{port} in {svc} serve script"
+            )
 
     with subtest("The control listeners are closed while the firewall is not loaded"):
         # The proxy is active after the connection above, and it also holds the listening socket.
         nas.succeed("systemctl is-active --quiet qbt-control-proxy.service")
         nas.succeed("systemctl stop nftables.service")
         nas.fail("ss -Hltn 'sport = :8080' | grep .")
+        nas.fail("systemctl is-active --quiet podman-radarr.service")
         nas.succeed("systemctl start nftables.service")
-        nas.succeed(connect("10.89.98.1", 8080, radarr))
+        nas.wait_for_unit("qbt-control-proxy.socket")
+        nas.wait_for_unit("app-path-radarr-qbittorrent.socket")
+        # This fixture starts manually to keep the VM offline.
+        nas.succeed("systemctl start podman-radarr.service")
+        nas.succeed(connect("10.89.103.1", 8080, radarr))
   '';
 }

@@ -7,6 +7,7 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.jellyfin;
   inherit (config.users.groups) render video;
 
@@ -59,38 +60,73 @@ let
   ];
   librarySubdirs = lib.unique cfg.librarySubdirs;
 
-  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" ''
-    set -euo pipefail
+  checkMountPaths = pkgs.writeShellScript "jellyfin-check-mount-paths" (
+    ''
+      set -euo pipefail
 
-    realpath=${pkgs.coreutils}/bin/realpath
+      realpath=${pkgs.coreutils}/bin/realpath
 
-    # A host without playback libraries may not have created the media root yet.
-    IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
+      # A host without playback libraries may not have created the media root yet.
+      IFS= read -r -d "" media_root < <("$realpath" -mz -- ${lib.escapeShellArg cfg.dataRoot})
 
-    for name in ${lib.escapeShellArgs librarySubdirs}; do
-      library_path="''${media_root%/}/$name"
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
-         [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
-        printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+      for name in ${lib.escapeShellArgs librarySubdirs}; do
+        library_path="''${media_root%/}/$name"
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$library_path") ||
+           [[ "$resolved" != "$library_path" || ! -d "$resolved" ]]; then
+          printf 'Jellyfin library must resolve to its configured directory: %s\n' "$library_path" >&2
+          exit 1
+        fi
+      done
+    ''
+    + lib.optionalString (cfg.keepersDir != null) (
+      let
+        keepersExpected = if cfg.keepersDir == "/" then "/" else lib.removeSuffix "/" cfg.keepersDir;
+      in
+      ''
+
+        if ! IFS= read -r -d "" keepers_resolved < <("$realpath" -ez -- ${lib.escapeShellArg cfg.keepersDir}) ||
+           [[ "$keepers_resolved" != ${lib.escapeShellArg keepersExpected} || ! -d "$keepers_resolved" ]]; then
+          printf 'Jellyfin keepers directory must resolve to its configured directory: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+          exit 1
+        fi
+
+        if [[ "$keepers_resolved" == "$media_root" ||
+              "$keepers_resolved" == "''${media_root%/}/"* ||
+              "$media_root" == "''${keepers_resolved%/}/"* ]]; then
+          printf 'Jellyfin keepers directory overlaps the media root: %s\n' ${lib.escapeShellArg cfg.keepersDir} >&2
+          exit 1
+        fi
+      ''
+    )
+    + ''
+
+      for state_path in ${lib.escapeShellArgs stateDirectories}; do
+        if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
+           [[ ! -d "$resolved" ]]; then
+          printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
+          exit 1
+        fi
+
+        if [[ "$resolved" == "$media_root" ||
+              "$resolved" == "''${media_root%/}/"* ||
+              "$media_root" == "''${resolved%/}/"* ]]; then
+          printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
+          exit 1
+        fi
+    ''
+    + lib.optionalString (cfg.keepersDir != null) ''
+
+      if [[ "$resolved" == "$keepers_resolved" ||
+            "$resolved" == "''${keepers_resolved%/}/"* ||
+            "$keepers_resolved" == "''${resolved%/}/"* ]]; then
+        printf 'Jellyfin state directory overlaps the keepers directory: %s\n' "$state_path" >&2
         exit 1
       fi
-    done
-
-    for state_path in ${lib.escapeShellArgs stateDirectories}; do
-      if ! IFS= read -r -d "" resolved < <("$realpath" -ez -- "$state_path") ||
-         [[ ! -d "$resolved" ]]; then
-        printf 'Jellyfin state directory is unavailable: %s\n' "$state_path" >&2
-        exit 1
-      fi
-
-      if [[ "$resolved" == "$media_root" ||
-            "$resolved" == "''${media_root%/}/"* ||
-            "$media_root" == "''${resolved%/}/"* ]]; then
-        printf 'Jellyfin state directory overlaps the media root: %s\n' "$state_path" >&2
-        exit 1
-      fi
-    done
-  '';
+    ''
+    + ''
+      done
+    ''
+  );
 
   normalizePath =
     path:
@@ -172,14 +208,20 @@ in
 
     puid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2101;
       description = "Numeric UID used by the Jellyfin container process.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2101;
       description = "Numeric primary GID used by the Jellyfin container process.";
+    };
+
+    mediaGid = lib.mkOption {
+      type = lib.types.int;
+      default = 2100;
+      description = "Numeric supplementary GID for reading shared media libraries.";
     };
 
     timezone = lib.mkOption {
@@ -219,6 +261,15 @@ in
         to its own directory under this root. Config and cache must resolve
         outside this root, in directories that do not contain it. Keep host
         bind mounts disjoint and paths stable while the service starts.
+      '';
+    };
+
+    keepersDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Optional host directory holding hard-to-replace keeper media
+        (tank/keepers, ADR 0004). Mounted read-only at /data/keepers when set.
       '';
     };
 
@@ -348,6 +399,15 @@ in
         message = "Jellyfin configDir and cacheDir must be separate from dataRoot.";
       }
       {
+        assertion =
+          cfg.keepersDir == null
+          || (
+            !(pathsOverlap cfg.keepersDir cfg.dataRoot)
+            && lib.all (directory: !(pathsOverlap directory cfg.keepersDir)) stateDirectories
+          );
+        message = "Jellyfin keepersDir must be separate from dataRoot, configDir, and cacheDir.";
+      }
+      {
         assertion = !cfg.vaapi.enable || !cfg.vaapi.enableAv1Decode;
         message = "homelab.jellyfin.vaapi.enableAv1Decode must be false when VA-API is enabled on AMD Vega iGPUs.";
       }
@@ -401,6 +461,18 @@ in
       };
     };
 
+    users = lib.mkMerge [
+      (linuxserver.account {
+        uid = cfg.puid;
+        gid = cfg.pgid;
+      })
+      {
+        groups."media-${toString cfg.mediaGid}" = {
+          gid = cfg.mediaGid;
+        };
+      }
+    ];
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -412,7 +484,8 @@ in
             "${cfg.configDir}:/config"
             "${cfg.cacheDir}:/cache"
           ]
-          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs;
+          ++ map (name: "${cfg.dataRoot}/${name}:/data/${name}:ro") librarySubdirs
+          ++ lib.optional (cfg.keepersDir != null) "${cfg.keepersDir}:/data/keepers:ro";
           environment = {
             TZ = cfg.timezone;
           }
@@ -421,6 +494,13 @@ in
           };
           extraOptions = [
             "--user=${toString cfg.puid}:${toString cfg.pgid}"
+            "--group-add=${toString cfg.mediaGid}"
+            "--cap-drop=ALL"
+            "--security-opt=no-new-privileges"
+            "--read-only"
+            "--mount=type=tmpfs,destination=/tmp,tmpfs-mode=1777"
+            # Podman puts the container in its own cgroup, so MemoryMax on the unit does not limit it.
+            "--memory=2g"
           ]
           ++ lib.optionals cfg.vaapi.enable [
             "--device=${cfg.vaapi.renderDevice}:${cfg.vaapi.renderDevice}"

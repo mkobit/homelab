@@ -45,6 +45,7 @@
           zizmor
           gitleaks
           nixfmt
+          (python3.withPackages (packages: [ packages.pyyaml ]))
           statix
           deadnix
         ];
@@ -52,10 +53,12 @@
 
       nixosModules = {
         alerting = ./modules/alerting.nix;
+        app-credentials = ./modules/app-credentials.nix;
         app-networks = ./modules/app-networks.nix;
         backups = ./modules/backups.nix;
         bazarr = ./modules/bazarr.nix;
         firewall = ./modules/firewall.nix;
+        immich = ./modules/immich.nix;
         jellyfin = ./modules/jellyfin.nix;
         nas-production = ./hosts/nas/production.nix;
         navidrome = ./modules/navidrome.nix;
@@ -162,6 +165,9 @@
             {
               imports = nasModules;
 
+              # An account with no fixed number, as a person can add it.
+              users.users.person.isNormalUser = true;
+
               # Verify storage options remain abstract before hardware procurement.
               assertions = [
                 {
@@ -179,6 +185,11 @@
             nas.wait_for_unit("multi-user.target")
             nas.succeed("nft list ruleset | grep -q '41641'")
             nas.succeed("podman --version")
+            # All media apps are off here, and their user numbers and shared media group must be reserved.
+            for uid in range(2101, 2109):
+                nas.succeed(f"getent passwd {uid} | grep -q '^media-{uid}:'")
+                nas.succeed(f"id -u person | grep -vx {uid}")
+            nas.succeed("getent group 2100 | grep -q '^media-2100:'")
             nas.succeed("command -v zpool")
             nas.succeed("systemctl is-enabled smartd.service")
             nas.succeed("systemctl is-enabled tailscaled.service")
@@ -223,7 +234,32 @@
           backupsModule = ./modules/backups.nix;
         };
 
+        vm-e2e-backup-restore-dms = import ./tests/vm-e2e-backup-restore-dms.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          diskoModule = disko.nixosModules.disko;
+          secretsModule = ./modules/secrets.nix;
+          storageOptionsModule = ./hosts/nas/storage.nix;
+          storageZfsModule = ./modules/storage-zfs.nix;
+          backupsModule = ./modules/backups.nix;
+          alertingModule = ./modules/alerting.nix;
+        };
+
         vm-alerting = import ./tests/vm-alerting.nix { inherit pkgs nasModules; };
+
+        vm-app-credentials = import ./tests/vm-app-credentials.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
+          secretsModule = ./modules/secrets.nix;
+          vpnNetnsModule = ./modules/vpn-netns.nix;
+          torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleModule = ./modules/tailscale.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          jellyfinModule = ./modules/jellyfin.nix;
+          bazarrModule = ./modules/bazarr.nix;
+          alertingModule = ./modules/alerting.nix;
+          appCredentialsModule = ./modules/app-credentials.nix;
+        };
 
         vm-app-networks = import ./tests/vm-app-networks.nix {
           inherit pkgs;
@@ -236,6 +272,8 @@
           firewallModule = ./modules/firewall.nix;
           vpnNetnsModule = ./modules/vpn-netns.nix;
           torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          bazarrModule = ./modules/bazarr.nix;
         };
 
         vm-torrent-vpn = import ./tests/vm-torrent-vpn.nix {
@@ -243,6 +281,7 @@
           firewallModule = ./modules/firewall.nix;
           vpnNetnsModule = ./modules/vpn-netns.nix;
           torrentStackModule = ./modules/torrent-stack.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
         };
 
         vm-deploy-rollback = import ./tests/vm-deploy-rollback.nix { inherit pkgs; };
@@ -253,6 +292,14 @@
           tailscaleModule = ./modules/tailscale.nix;
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           jellyfinModule = ./modules/jellyfin.nix;
+        };
+
+        vm-immich = import ./tests/vm-immich.nix {
+          inherit pkgs;
+          firewallModule = ./modules/firewall.nix;
+          tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
+          backupsModule = ./modules/backups.nix;
+          immichModule = ./modules/immich.nix;
         };
 
         vm-bazarr = import ./tests/vm-bazarr.nix {
@@ -271,6 +318,11 @@
           tailscaleSidecarModule = ./modules/tailscale-sidecar.nix;
           backupsModule = ./modules/backups.nix;
           navidromeModule = ./modules/navidrome.nix;
+        };
+
+        vm-full-stack = import ./tests/vm-full-stack.nix {
+          inherit pkgs;
+          sopsModule = sops-nix.nixosModules.sops;
         };
       };
     };

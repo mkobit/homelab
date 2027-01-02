@@ -1,6 +1,6 @@
 # ADR 0016: One network for each app
 
-- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Step 1 is built.
+- Status: Accepted (`homelab-jmk`, owner decision 2026-12-25). Steps 1, 2 and 3 are built.
 - Related rules: `BR-01`, `BR-02`
 - Related ADRs: [ADR 0005](0005-network-security-verification.md), [ADR 0009](0009-immich-photos.md), [ADR 0014](0014-torrent-control-plane-tcp-bridge.md)
 
@@ -10,7 +10,9 @@ The owner decided that each app gets its own network, and that only the necessar
 
 Containers on the same bridge can open every port of each other. The host firewall cannot stop this, because nftables `inet` rules [do not see traffic that a bridge forwards](https://docs.kernel.org/networking/bridge.html).
 
-| App | Network now | Other apps that it can open now |
+The state before this ADR:
+
+| App | Network | Other apps that it could open |
 | :--- | :--- | :--- |
 | Radarr, Sonarr, Lidarr | `podman-arr` and `podman-arr-ctrl` ([torrent-stack.nix:101, 139](../../modules/torrent-stack.nix)) | Each other and Prowlarr, on all ports. qBittorrent, through the control socket. |
 | Prowlarr | `podman-arr` ([torrent-stack.nix:372](../../modules/torrent-stack.nix)) | Radarr, Sonarr, and Lidarr, on all ports |
@@ -24,7 +26,7 @@ Other routes between apps are closed:
 - **Tailscale sidecars:** they are host processes that connect to `127.0.0.1` ([tailscale-sidecar.nix:204](../../modules/tailscale-sidecar.nix)). Containers cannot open host loopback or tailnet addresses. Host processes can open every published loopback port, and this ADR does not change that.
 - **DNS:** `podman-arr` resolves the names of its own members only. `podman0` has no container DNS.
 
-`podman0` also has no internet access, because no host sets `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr cannot do its work today: it cannot open Radarr, Sonarr, or a subtitle site.
+`podman0` also had no internet access, because no host set `mediaBridgeInterfaces` ([firewall.nix:79](../../modules/firewall.nix)). Thus Bazarr could not do its work: it could not open Radarr, Sonarr, or a subtitle site.
 
 ## Necessary paths
 
@@ -107,12 +109,42 @@ Bazarr --> its own gateway:7878 --> systemd proxy --> 127.0.0.1:7878 --> Radarr
 - **One list:** the path table becomes one Nix list of source, destination, and port. The networks, sockets, and firewall rules all come from it. A path exists only when both apps are enabled, so the enable toggles continue to work.
 - **Firewall:** the `input` chains accept a port only from the bridge, range, and gateway of the source app. Internet access is a separate setting for each app, and uses the current HTTPS-only rules. Each socket, also those for qBittorrent, has `BindsTo=` and `After=nftables.service`, because only the firewall protects it. The present `controlBridges` option also stops all internet access from its bridge, so the input ports need a separate option.
 - **Names:** a fixed host entry in each source container points, for example, `prowlarr` to its gateway. Settings that use a container name stay the same.
-- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change. The managers must change the qBittorrent address from `10.89.98.1` to a fixed host name. Prowlarr in VPN mode is an exception: it shares the namespace with qBittorrent, so these two apps are not separate. Do not add other gateways to the shared VPN listen addresses, because each address opens every VPN port.
+- **qBittorrent:** its socket listens on the gateway of each manager. This replaces `podman-arr` and `podman-arr-ctrl`. The VPN namespace does not change. The managers must change the qBittorrent address from `10.89.98.1` to a fixed host name. Prowlarr in VPN mode is an exception: it shares the namespace with qBittorrent, so these two apps are not separate. Its proxy connects to the loopback control socket of ADR 0014. The control sockets listen on loopback only, because another address would open every VPN port.
 - **Bazarr:** it gets its own bridge, with paths to Radarr and Sonarr and TCP 443. It does not join a manager network.
 - **Immich:** Postgres and Valkey use one internal network with the server, and need fixed host entries if that network has no DNS. ML also joins it, and needs its own bridge with TCP 443 if it downloads models. The server also has its own normal bridge for its web UI. No other app joins these networks.
 - **Default bridge:** no app uses `podman0`. An evaluation check rejects a container without an explicit network.
 
 The proxy hides the source address, so each destination sees only its own gateway. That address is private, so an app that trusts local addresses would not ask for a password. Thus each destination must always require sign-in (`AUTH__REQUIRED=Enabled` for Prowlarr and the managers). If one app is compromised, it can still attack the listed ports, and it can use the API keys that it holds.
+
+## Threat review for each app
+
+Do this review before you add an app, a path, a shared folder, or internet access. Assume that an attacker controls the app. Then answer these questions, and add or change the row of the app in the table:
+
+1. **Known problems:** what does the [image scan](0013-supply-chain-security.md#vulnerability-scanning-trivy-advisory-mode) find in the pinned image? Which advisories does the project publish, and does the pinned version have the fixes?
+2. **Way in:** who can open the app, and what content from strangers does it read?
+3. **Way out:** which apps, which internet addresses, and which DNS server can it open?
+4. **Shared folders:** which folders can it write, and which other apps read them? A shared folder connects two apps, and the firewall cannot see it.
+5. **Secrets:** which keys does it hold, and what do they permit in other apps?
+6. **Container:** does it run as root, or with capabilities or devices that it does not need?
+
+Give each open problem one result: fix it, accept it with a reason, or keep the app off. Each closed path needs a VM test.
+
+| App | Content from strangers | Can open | If an attacker controls it | Open problems |
+| :--- | :--- | :--- | :--- | :--- |
+| Radarr, Sonarr, Lidarr | Search results, metadata, downloaded files | Prowlarr, qBittorrent, HTTPS | Change or delete its own library and, by default, the downloads. Use the keys of Prowlarr and qBittorrent. | Old images until PR #86 (`homelab-71b`). No capability limits (`homelab-9dn`). Proposed: keep Lidarr off until its .NET fixes arrive. |
+| Prowlarr | Search results | Radarr, Sonarr, Lidarr, HTTPS | Send bad search results to the managers. Use their keys, and thus change their libraries. | The same image and capability problems |
+| qBittorrent | Peers and downloaded files | Internet, only through the VPN | Change all downloads, which the managers then import | No capability limits (`homelab-9dn`) |
+| Bazarr | Subtitle files | Radarr, Sonarr, HTTPS | Change or delete movies and TV. Use the keys of Radarr and Sonarr. | Three medium advisories without a stable fix in 1.6.3. Write access to the video folders (`homelab-rw8.24`). Proposed: keep it off until the next stable version. |
+| Jellyfin | All media files and subtitles, metadata | HTTPS | Read all libraries. Change its accounts and history. It cannot change media. | No capability limits. With hardware transcoding, it can use the graphics device. |
+| Navidrome | Music files | Nothing | Read the music. Change its accounts and playlists. | None known |
+| Immich (`immich-server`, `immich-postgres`, `immich-valkey`, optional `immich-machine-learning`) | Uploaded photos, videos, EXIF/XMP metadata, and optional shared albums from household users | Internal `immich-internal` bridge to its own Postgres (`5432`), Valkey (`6379`), and optional ML (`3003`); DNS and TCP `443` only when `allowInternet = true` (default `false`) | Read or change household photos, accounts, and DB state. Cannot reach other apps or host loopback ports. | Pinned `v4.0.1` / `19-vectorchord1.5.0` / `valkey:9` digests in `config/images.json` (advisory Trivy scan on PR). `immich-postgres` keeps minimal entrypoint capabilities (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`). With VA-API enabled, `immich-server` can access `/dev/dri/renderD128`. Kept `enable = false` by default until bare-metal deploy. |
+
+Limits that apply to all apps:
+
+- **HTTPS out is a way to send data out.** The firewall cannot limit it to named sites, because their addresses change. Give an app internet access only if it needs it.
+- **DNS is also a way to send data out**, for each app that has internet access.
+- **All containers share the kernel of the host.** A kernel problem can break the isolation, so host updates are part of the protection.
+- **Host processes can open all web UIs on loopback.** Thus each app must require sign-in.
 
 ## How to verify
 
@@ -132,9 +164,9 @@ Extend `vm-torrent-vpn` and `vm-bazarr` with offline containers and the real net
 Each step is one issue, and each needs an independent security review.
 
 1. **Built** in [app-networks.nix](../../modules/app-networks.nix), with the test [vm-app-networks.nix](../../tests/vm-app-networks.nix). Add the shared network list and the check for an explicit network. Move Jellyfin and Navidrome to their own bridges, which need no paths.
-2. Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
-3. Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
-4. Use the same list when Immich is built (`homelab-4te.2`), and update the networks in ADR 0009.
+2. **Built.** Move Prowlarr and the managers to their own bridges, with sockets. Remove the two old bridges, and update ADR 0005 and ADR 0014.
+3. **Built.** Move Bazarr to its own bridge, with the two paths and TCP 443. Remove the old Bazarr option from the torrent stack.
+4. **Built (`homelab-4te.2`, `homelab-4te.3`).** Immich uses its own UI bridge (`immich-ui`, isolated by default) and internal database bridge (`immich-internal`, `internal = true`, `dns_enabled = false`), with no shared network to any other app.
 
 Do steps 1 to 3 before more apps are enabled.
 

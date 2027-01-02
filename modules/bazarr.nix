@@ -6,7 +6,12 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.bazarr;
+  owner = {
+    uid = cfg.puid;
+    gid = cfg.pgid;
+  };
 
   defaultDataRoot =
     if (config.homelab.storage.dataPoolMountpoint or null) != null then
@@ -23,6 +28,8 @@ let
     normCandidate == normRoot || lib.hasPrefix "${normRoot}/" normCandidate;
 in
 {
+  imports = [ ./app-networks.nix ];
+
   options.homelab.bazarr = {
     enable = lib.mkEnableOption "Bazarr automatic English subtitle enrichment OCI container";
 
@@ -40,14 +47,20 @@ in
 
     puid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
-      description = "Numeric UID passed to the Bazarr container via PUID.";
+      default = 2107;
+      description = "Numeric UID of the Bazarr process. It must be able to write to the media folders.";
     };
 
     pgid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
-      description = "Numeric GID passed to the Bazarr container via PGID.";
+      default = 2107;
+      description = "Numeric GID of the Bazarr process.";
+    };
+
+    mediaGid = lib.mkOption {
+      type = lib.types.int;
+      default = 2100;
+      description = "Numeric supplementary GID for writing subtitles in shared media folders.";
     };
 
     timezone = lib.mkOption {
@@ -150,14 +163,6 @@ in
       }
       {
         assertion =
-          !(
-            (config.homelab.torrentStack.enable or false)
-            && (config.homelab.torrentStack.bazarr.enable or false)
-          );
-        message = "Disable homelab.torrentStack.bazarr.enable when homelab.bazarr.enable is true to avoid containers.bazarr collision.";
-      }
-      {
-        assertion =
           !(config.homelab.backups.enable or false)
           || !(builtins.any (
             p:
@@ -170,9 +175,25 @@ in
       }
     ];
 
+    homelab.appNetworks.apps.bazarr = {
+      number = 107;
+      inherit (cfg) port;
+      # Subtitle sites.
+      internet = true;
+    };
+
     systemd.tmpfiles.rules = [
       "d ${cfg.configDir} 0750 ${toString cfg.puid} ${toString cfg.pgid} -"
       "f ${cfg.configDir}/.nobackup 0644 root root -"
+    ];
+
+    users = lib.mkMerge [
+      (linuxserver.account owner)
+      {
+        groups."media-${toString cfg.mediaGid}" = {
+          gid = cfg.mediaGid;
+        };
+      }
     ];
 
     virtualisation = {
@@ -187,11 +208,13 @@ in
             "${cfg.dataRoot}/${cfg.moviesSubdir}:/data/movies"
             "${cfg.dataRoot}/${cfg.tvSubdir}:/data/tv"
           ];
-          environment = {
-            PUID = toString cfg.puid;
-            PGID = toString cfg.pgid;
-            TZ = cfg.timezone;
-          };
+          environment.TZ = cfg.timezone;
+          extraOptions = linuxserver.limits (
+            owner
+            // {
+              extraGroups = [ cfg.mediaGid ];
+            }
+          );
         };
       };
     };

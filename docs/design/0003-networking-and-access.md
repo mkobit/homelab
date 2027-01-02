@@ -2,7 +2,7 @@
 
 Status: **Accepted** (`homelab-xf8.3`)
 
-> [ADR 0005](0005-network-security-verification.md) defines the access zones and supersedes the torrent control-plane guidance below.
+> [ADR 0005](0005-network-security-verification.md) defines the access zones and supersedes earlier `gluetun` / loopback control-plane notes.
 
 ## Context
 
@@ -67,7 +67,7 @@ Google [ended Chromecast production in 2024](https://blog.google/products/google
 
 ### Jellyfin accounts
 
-Nix does not configure Jellyfin accounts. An administrator does these steps in the Jellyfin dashboard and on the TV.
+Nix creates only the administrator ([App credentials](../app-credentials.md)). The administrator does these steps in the Jellyfin dashboard and on the TV.
 
 | Account | Use | Settings |
 | :--- | :--- | :--- |
@@ -76,7 +76,7 @@ Nix does not configure Jellyfin accounts. An administrator does these steps in t
 | Home TV (kid-safe) | Shared. Opens by default on the TV. | Long, random, unique password, typed one time. Not an administrator. Remote connections on, with no internet bitrate limit. Media deletion, downloads, and remote control of other users off. |
 | Travel TV | The [travel TV runbook](../travel-tv-runbook.md) | Separate account with remote connections on and a bitrate limit. |
 
-1. Set `homelab.jellyfin.tailscaleSidecar.enable = false` (the default is `true`) and keep `lanAccess.enable = false` until the setup is complete. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. Through an SSH tunnel to `127.0.0.1:8096`, complete the wizard, the accounts, and step 6. SSH port forwarding through Tailscale is not tested in this tailnet, so test it during bring-up. Then enable the sidecar. Set both options to `false` again before you restore or reset the Jellyfin configuration.
+1. Use `homelab.appCredentials`. On a new instance, the first-run wizard accepts requests without authentication, so any device that can reach Jellyfin could create the administrator account. The setup unit completes the wizard, and the sidecar and the LAN socket stay closed until then, also after a reset. Keep `lanAccess.enable = false` until the accounts and step 6 are complete.
 2. Give the home TV account access only to the kids libraries. The adults select what goes there: a title is visible to this account only after an adult puts it in a kids library. All other titles go to the main libraries, which only the adults see. Use separate folders for the kids libraries, and add them to `homelab.jellyfin.librarySubdirs`. A child can later get a personal account with the same libraries and limits.
 3. As a second check on the home TV account, set a maximum parental rating. The adults select the rating. Do not block items with no rating if this hides titles that an adult put in a kids library. Jellyfin documents these [user settings](https://jellyfin.org/docs/general/server/users/adding-managing-users/).
 4. The failed sign-in limit works in the pinned version (12.4). In a test with a limit of 3, the server disabled the account and then refused the correct password, until an administrator enabled the account again. Any device that can open Jellyfin can cause this. Thus keep the limit off (`-1`, the default) for the administrator and the home TV account. A value of `0` or an empty field means 3.
@@ -95,13 +95,7 @@ Torrent traffic must never share the host's home IP or leak onto the LAN, while 
 
 ### Architecture
 
-- **Isolated network namespace**: Run the torrent client (e.g. qBittorrent) attached to a dedicated `gluetun` WireGuard container (`network_mode: service:gluetun`) or a dedicated NixOS kernel network namespace (`NetworkNamespacePath=`).
-  - Only `lo` and the WireGuard tunnel (`tun0` / `wg0`) exist inside that namespace; there is no direct route to `eth0` or the home Eero LAN.
-- **Hard killswitch (defense in depth)**:
-  1. Disable IPv6 inside the VPN namespace to prevent IPv6 SLAAC leaks.
-  2. Route DNS strictly through the VPN provider's DNS inside the namespace (block `127.0.0.11` / host DNS leaks).
-  3. Add host `nftables` `forward` rules dropping any non-tunnel egress from the VPN container/namespace subnet, so even a container firewall failure cannot leak packets out of `eth0`.
-  4. Couple torrent container startup to `gluetun` health (`service_healthy`) so a VPN container restart does not leave the torrent client running without a tunnel.
-- **Control-plane access (`*arr` -> torrent client)**: Media managers (e.g. Sonarr/Radarr) reach the torrent client's WebUI API only over `127.0.0.1` (mapped on the `gluetun` pod) or an internal loopback bridge, never exposed to LAN or Tailscale `group:family`.
-- **Automated leak check**: Periodically verify the torrent namespace's external IP differs from the host's ISP IP before downloads run.
+- **Isolated network namespace**: Run the torrent client (qBittorrent) in a dedicated kernel network namespace (`netns@vpn`, managed by `wg-netns.service`) with only `lo` and `wg0`. [ADR 0005](0005-network-security-verification.md#torrent-vpn-isolation-and-killswitch-br-02) owns the killswitch, IPv6, DNS, and `BindsTo=` requirements.
+- **Control-plane access (`*arr` -> torrent client)**: Media managers reach qBittorrent through host loopback TCP bridges and per-app isolated networks ([ADR 0014](0014-torrent-control-plane-tcp-bridge.md), [ADR 0016](0016-app-network-isolation.md)), never over LAN or Tailscale `group:family`.
+- **Automated leak check**: Periodically verify the torrent namespace's external IP differs from the host's ISP IP while the VPN is active.
 - **Accepted decision (`*arr` stack, `homelab-h89.1`, updated by the owner on 2026-12-25 in `homelab-rw8.20`)**: Run `Prowlarr` outside the VPN by default. Set `homelab.torrentStack.prowlarr.useVpnNamespace = true` to move it into the VPN namespace. The owner accepts that the internet provider can see which search sites `Prowlarr` contacts. Torrent traffic always stays in the VPN (`BR-02`). Each service has its own `enable` option, and access through Tailscale is for `autogroup:admin` only. [ADR 0005](0005-network-security-verification.md#control-plane-isolation-for-arr-and-prowlarr) gives the network limits and their present state.

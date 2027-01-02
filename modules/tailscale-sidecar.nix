@@ -177,6 +177,17 @@ in
           assertion = sidecar.hostname != "" && !(lib.hasInfix " " sidecar.hostname);
           message = "homelab.tailscaleSidecars.${name}.hostname must be a non-empty MagicDNS label";
         }
+        {
+          assertion =
+            !(builtins.any (
+              flag:
+              flag == "--advertise-exit-node"
+              || lib.hasPrefix "--advertise-exit-node=" flag
+              || flag == "--advertise-routes"
+              || lib.hasPrefix "--advertise-routes=" flag
+            ) sidecar.extraUpFlags);
+          message = "homelab.tailscaleSidecars.${name}.extraUpFlags must not contain --advertise-exit-node or --advertise-routes (BR-01)";
+        }
       ]) enabledSidecars
     );
 
@@ -200,7 +211,9 @@ in
             serviceConfig = {
               Type = "simple";
               StateDirectory = serviceName;
+              StateDirectoryMode = "0700";
               RuntimeDirectory = serviceName;
+              RuntimeDirectoryMode = "0700";
               ExecStart = "${sidecar.package}/bin/tailscaled --tun=userspace-networking --statedir=${stateDir} --socket=${socketPath} --port=0";
               Restart = "on-failure";
               RestartSec = "5s";
@@ -221,6 +234,10 @@ in
             serviceConfig = {
               Type = "oneshot";
               RemainAfterExit = true;
+              NoNewPrivileges = true;
+              PrivateTmp = true;
+              ProtectHome = true;
+              ProtectSystem = "strict";
               ExecStart = mkServeScript name sidecar;
             };
           };
@@ -228,14 +245,16 @@ in
         // lib.optionalAttrs sidecar.requireKeyExpiryDisabled {
           ${keyExpiryServiceName} = {
             description = "Verify tagged Tailscale sidecar ${name} has key expiry disabled (SEC-04)";
+            # Order only. Requires= starts a stopped sidecar and its app.
             after = [ "${serviceName}.service" ];
-            requires = [ "${serviceName}.service" ];
             environment = {
               TAILSCALE_BIN = "${cliWrapper}";
               JQ_BIN = "${pkgs.jq}/bin/jq";
             };
             serviceConfig = {
               Type = "oneshot";
+              # Skip the check while the sidecar is stopped.
+              ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet ${serviceName}.service";
               ExecStart = "${pkgs.bash}/bin/bash ${../scripts/tailscale/check-key-expiry.sh}";
             };
           };

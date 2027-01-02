@@ -7,7 +7,12 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.torrentStack;
+  ownerOf = svcCfg: {
+    uid = svcCfg.puid;
+    gid = svcCfg.pgid;
+  };
   vpnCfg = config.homelab.vpnNetns;
   vpnNs = vpnCfg.namespace;
   netnsPath = "/run/netns/${vpnNs}";
@@ -23,16 +28,17 @@ let
 
   mkServiceOptions =
     {
+      name,
       description,
       defaultImage,
       defaultPort,
-      defaultEnable ? true,
+      defaultUid,
       extra ? { },
     }:
     {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = defaultEnable;
+        default = true;
         description = "Enable ${description}.";
       };
 
@@ -42,10 +48,49 @@ let
         description = "WebUI/API port for ${description}.";
       };
 
+      puid = lib.mkOption {
+        type = lib.types.int;
+        default = defaultUid;
+        description = "Numeric UID of the ${name} process. It must own its config folder.";
+      };
+
+      pgid = lib.mkOption {
+        type = lib.types.int;
+        default = defaultUid;
+        description = "Numeric primary GID of the ${name} process.";
+      };
+
       environmentFiles = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
         description = "Runtime environment files (for example SOPS-decrypted /run/secrets/* paths, never /nix/store).";
+      };
+
+      tailscaleSidecar = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Expose ${description} over Tailscale HTTPS via homelab.tailscaleSidecars.${name}.";
+        };
+
+        hostname = lib.mkOption {
+          type = lib.types.str;
+          default = name;
+          description = "MagicDNS hostname for the ${name} Tailscale sidecar.";
+        };
+
+        tags = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ cfg.tailscaleAdmin.tag ];
+          defaultText = lib.literalExpression "[ config.homelab.torrentStack.tailscaleAdmin.tag ]";
+          description = "Tailscale ACL tags advertised by the ${name} sidecar (must stay [ config.homelab.torrentStack.tailscaleAdmin.tag ]).";
+        };
+
+        authKeyFile = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Path to a SOPS-decrypted pre-tagged auth key file for the ${name} sidecar (must not be in /nix/store per BR-03).";
+        };
       };
     }
     // {
@@ -74,19 +119,29 @@ let
       }
     );
 
-  commonEnv = {
-    PUID = toString cfg.puid;
-    PGID = toString cfg.pgid;
-    TZ = cfg.timezone;
-  };
+  commonEnv.TZ = cfg.timezone;
 
-  allEnvFiles =
-    lib.optionals cfg.qbittorrent.enable cfg.qbittorrent.environmentFiles
-    ++ lib.optionals cfg.prowlarr.enable cfg.prowlarr.environmentFiles
-    ++ lib.optionals cfg.radarr.enable cfg.radarr.environmentFiles
-    ++ lib.optionals cfg.sonarr.enable cfg.sonarr.environmentFiles
-    ++ lib.optionals cfg.lidarr.enable cfg.lidarr.environmentFiles
-    ++ lib.optionals cfg.bazarr.enable cfg.bazarr.environmentFiles;
+  allServices = {
+    inherit (cfg)
+      qbittorrent
+      prowlarr
+      radarr
+      sonarr
+      lidarr
+      ;
+  };
+  enabledServices = lib.filterAttrs (_: svc: svc.enable) allServices;
+  enabledSidecars = lib.filterAttrs (_: svc: svc.enable && svc.tailscaleSidecar.enable) allServices;
+  mkConfigDirRule =
+    name:
+    "d ${cfg.configRoot}/${name} 0750 ${toString allServices.${name}.puid} ${
+      toString allServices.${name}.pgid
+    } -";
+  prowlarrLimits = linuxserver.limits (ownerOf cfg.prowlarr);
+
+  allEnvFiles = lib.concatLists (
+    lib.mapAttrsToList (_: svc: lib.optionals svc.enable svc.environmentFiles) allServices
+  );
 
   mkArrContainer =
     name: svcCfg: mediaSubdir:
@@ -97,16 +152,20 @@ let
         environment =
           commonEnv
           # Overrides the saved setting: private and loopback clients must also sign in.
-          // lib.optionalAttrs (managers ? ${name}) { "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled"; };
-        networks = lib.optionals (managers ? ${name}) managerNetworks;
+          // {
+            "${lib.toUpper name}__AUTH__REQUIRED" = "Enabled";
+          };
         volumes = [
           "${cfg.configRoot}/${name}:/config"
           "${cfg.dataRoot}/${mediaSubdir}:/data/${mediaSubdir}"
-          (
-            "${cfg.dataRoot}/downloads:/data/downloads"
-            + lib.optionalString (svcCfg.readOnlyDownloads or false) ":ro"
-          )
+          ("${cfg.dataRoot}/downloads:/data/downloads" + lib.optionalString svcCfg.readOnlyDownloads ":ro")
         ];
+        extraOptions = linuxserver.limits (
+          ownerOf svcCfg
+          // {
+            extraGroups = [ cfg.mediaGid ];
+          }
+        );
       };
     };
 
@@ -120,63 +179,66 @@ let
     lib.optionalAttrs cfg.qbittorrent.enable { qbt = cfg.qbittorrent.port; }
     // lib.optionalAttrs prowlarrInVpn { prowlarr = cfg.prowlarr.port; };
 
-  # Internet access for the managers and Prowlarr: TCP 443 and DNS only.
-  egressEnabled = managers != { } || (cfg.prowlarr.enable && !prowlarrInVpn);
-  egressBridge = {
-    interface = "podman-arr";
-    subnet = "10.89.97.0/24";
-    gateway = "10.89.97.1";
+  dataPoolMountpoint = config.homelab.storage.dataPoolMountpoint or null;
+  dataRootNorm = lib.removeSuffix "/" cfg.dataRoot;
+  requiredMountpoints =
+    if dataPoolMountpoint == null then
+      [ ]
+    else
+      let
+        poolRoot = lib.removeSuffix "/" dataPoolMountpoint;
+      in
+      lib.optionals (dataRootNorm == poolRoot || lib.hasPrefix "${poolRoot}/" dataRootNorm) (
+        [ poolRoot ]
+        ++ lib.optional (
+          dataRootNorm == "${poolRoot}/media" || lib.hasPrefix "${poolRoot}/media/" dataRootNorm
+        ) "${poolRoot}/media"
+      );
+
+  mediaSubdirs =
+    lib.optional (cfg.qbittorrent.enable || managers != { }) "downloads"
+    ++ lib.optional cfg.radarr.enable "movies"
+    ++ lib.optional cfg.sonarr.enable "tv"
+    ++ lib.optional cfg.lidarr.enable "music";
+  mediaDirs = map (subdir: "${dataRootNorm}/${subdir}") mediaSubdirs;
+
+  mediaDirsScript = pkgs.writeShellApplication {
+    name = "torrent-stack-media-dirs";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.util-linux
+    ];
+    text =
+      lib.concatMapStrings (mp: ''
+        if ! mountpoint -q -- ${lib.escapeShellArg mp}; then
+          echo "ERROR: ${mp} is not mounted. Refusing to create torrent stack media folders." >&2
+          exit 1
+        fi
+      '') requiredMountpoints
+      + lib.concatMapStrings (dir: ''
+        if [ ! -e ${lib.escapeShellArg dir} ]; then
+          install -d -m 2770 -o root -g ${lib.escapeShellArg (toString cfg.mediaGid)} -- ${lib.escapeShellArg dir}
+        fi
+      '') mediaDirs;
   };
 
-  # Only the managers use this bridge, to reach the control sockets on its gateway.
-  controlEnabled = managers != { } && controlPorts != { };
-  controlBridge = {
-    interface = "br-arr-ctrl";
-    subnet = "10.89.98.0/29";
-    gateway = "10.89.98.1";
+  numbers = {
+    radarr = 103;
+    sonarr = 104;
+    lidarr = 105;
+    prowlarr = 106;
   };
-
-  managerNetworks = [ "podman-arr" ] ++ lib.optional controlEnabled "podman-arr-ctrl";
-
-  # A Podman prune deletes unused networks, so restore the files before each start.
-  restoreNetworks = "${pkgs.coreutils}/bin/ln -sf -t /etc/containers/networks ${
-    lib.concatMapStringsSep " " (name: "/etc/static/containers/networks/${name}.json") managerNetworks
-  }";
-
-  mkNetwork =
-    {
-      name,
-      bridge,
-      internal,
-    }:
-    {
-      "containers/networks/${name}.json".source = (pkgs.formats.json { }).generate "${name}.json" {
-        inherit name internal;
-        id = builtins.hashString "sha256" name;
-        driver = "bridge";
-        network_interface = bridge.interface;
-        created = "2026-01-01T00:00:00Z";
-        subnets = [ { inherit (bridge) subnet gateway; } ];
-        ipv6_enabled = false;
-        dns_enabled = !internal;
-        ipam_options.driver = "host-local";
-      };
-    };
 in
 {
+  imports = [ ./app-networks.nix ];
+
   options.homelab.torrentStack = {
     enable = lib.mkEnableOption "torrent and *arr OCI container stack wired to vpn-netns";
 
-    puid = lib.mkOption {
+    mediaGid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
-      description = "Numeric UID passed to OCI containers via PUID.";
-    };
-
-    pgid = lib.mkOption {
-      type = lib.types.int;
-      default = 1000;
-      description = "Numeric GID passed to OCI containers via PGID.";
+      default = 2100;
+      description = "Numeric supplementary GID shared with media consumers and writers.";
     };
 
     timezone = lib.mkOption {
@@ -232,15 +294,19 @@ in
     };
 
     qbittorrent = mkServiceOptions {
+      name = "qbittorrent";
       description = "qBittorrent (isolated in netns/vpn)";
       defaultImage = ociImage.catalog.qbittorrent;
       defaultPort = 8080;
+      defaultUid = 2108;
     };
 
     prowlarr = mkServiceOptions {
+      name = "prowlarr";
       description = "Prowlarr indexer manager";
       defaultImage = ociImage.catalog.prowlarr;
       defaultPort = 9696;
+      defaultUid = 2106;
       extra = {
         useVpnNamespace = lib.mkOption {
           type = lib.types.bool;
@@ -256,28 +322,27 @@ in
     };
 
     radarr = mkImportManagerOptions {
+      name = "radarr";
       description = "Radarr movie manager";
       defaultImage = ociImage.catalog.radarr;
       defaultPort = 7878;
+      defaultUid = 2103;
     };
 
     sonarr = mkImportManagerOptions {
+      name = "sonarr";
       description = "Sonarr TV manager";
       defaultImage = ociImage.catalog.sonarr;
       defaultPort = 8989;
+      defaultUid = 2104;
     };
 
     lidarr = mkImportManagerOptions {
+      name = "lidarr";
       description = "Lidarr music manager";
       defaultImage = ociImage.catalog.lidarr;
       defaultPort = 8686;
-    };
-
-    bazarr = mkServiceOptions {
-      description = "the legacy torrent stack Bazarr subtitle manager (prefer homelab.bazarr)";
-      defaultImage = ociImage.catalog.bazarr;
-      defaultPort = 6767;
-      defaultEnable = false;
+      defaultUid = 2105;
     };
   };
 
@@ -306,32 +371,75 @@ in
         assertion = !(builtins.any (p: lib.hasPrefix "/nix/store" (toString p)) allEnvFiles);
         message = "torrentStack environmentFiles must not reference /nix/store paths (BR-03).";
       }
-    ];
+      {
+        assertion = lib.allUnique (lib.mapAttrsToList (_: svc: svc.puid) enabledServices);
+        message = "Each enabled torrentStack service must use a distinct puid (homelab-bku).";
+      }
+      {
+        assertion = lib.allUnique (lib.mapAttrsToList (_: svc: svc.pgid) enabledServices);
+        message = "Each enabled torrentStack service must use a distinct pgid (homelab-bku).";
+      }
+    ]
+    ++ lib.flatten (
+      lib.mapAttrsToList (name: svc: [
+        {
+          assertion =
+            svc.tailscaleSidecar.authKeyFile == null
+            || !(lib.hasPrefix "/nix/store" (toString svc.tailscaleSidecar.authKeyFile));
+          message = "homelab.torrentStack.${name}.tailscaleSidecar.authKeyFile must not reference /nix/store paths (BR-03).";
+        }
+        {
+          assertion =
+            !svc.enable
+            || !svc.tailscaleSidecar.enable
+            || svc.tailscaleSidecar.tags == [ cfg.tailscaleAdmin.tag ];
+          message = "homelab.torrentStack.${name}.tailscaleSidecar.tags must remain strictly [ config.homelab.torrentStack.tailscaleAdmin.tag ] (ADR 0005).";
+        }
+      ]) allServices
+    );
 
     homelab = {
-      firewall = {
-        httpsBridges = lib.optional egressEnabled egressBridge;
-        controlBridges = lib.optional controlEnabled (
-          controlBridge // { tcpPorts = lib.attrValues controlPorts; }
-        );
-      };
-      vpnNetns.controlProxy = {
-        ports = controlPorts;
-        listenAddresses = [ "127.0.0.1" ] ++ lib.optional controlEnabled controlBridge.gateway;
-      };
+      # Internet access is TCP 443 and DNS only. The VPN namespace has its own path to the internet.
+      appNetworks.apps =
+        lib.mapAttrs
+          (name: app: {
+            number = numbers.${name};
+            inherit (app) port;
+            internet = true;
+          })
+          (managers // lib.optionalAttrs (cfg.prowlarr.enable && !prowlarrInVpn) { inherit (cfg) prowlarr; })
+        // lib.optionalAttrs prowlarrInVpn {
+          prowlarr = {
+            number = null;
+            inherit (cfg.prowlarr) port;
+          };
+        }
+        // lib.optionalAttrs cfg.qbittorrent.enable {
+          qbittorrent = {
+            number = null;
+            inherit (cfg.qbittorrent) port;
+          };
+        };
+      vpnNetns.controlProxy.ports = controlPorts;
+      # VPN-mode services (qBittorrent, Prowlarr) are reached via their ADR 0014 loopback control proxy sockets.
+      tailscaleSidecars = lib.mapAttrs (_: svc: {
+        enable = true;
+        upstreamHost = "127.0.0.1";
+        upstreamPort = svc.port;
+        inherit (svc.tailscaleSidecar) hostname tags authKeyFile;
+      }) enabledSidecars;
     };
 
-    environment.etc =
-      lib.optionalAttrs egressEnabled (mkNetwork {
-        name = "podman-arr";
-        bridge = egressBridge;
-        internal = false;
-      })
-      // lib.optionalAttrs controlEnabled (mkNetwork {
-        name = "podman-arr-ctrl";
-        bridge = controlBridge;
-        internal = true;
-      });
+    users = lib.mkMerge (
+      lib.mapAttrsToList (_: svc: linuxserver.account (ownerOf svc)) enabledServices
+      ++ [
+        {
+          groups."media-${toString cfg.mediaGid}" = {
+            gid = cfg.mediaGid;
+          };
+        }
+      ]
+    );
 
     virtualisation = {
       podman.enable = lib.mkDefault true;
@@ -349,10 +457,19 @@ in
                 "${cfg.dataRoot}/downloads:/data/downloads"
                 "${resolvConfPath}:/etc/resolv.conf:ro"
               ];
-              extraOptions = [
-                "--network=ns:${netnsPath}"
-                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
-              ];
+              extraOptions =
+                linuxserver.limits (
+                  ownerOf cfg.qbittorrent
+                  // {
+                    extraGroups = [ cfg.mediaGid ];
+                    # File data in the page cache counts too.
+                    memory = "2g";
+                  }
+                )
+                ++ [
+                  "--network=ns:${netnsPath}"
+                  "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+                ];
             };
           }
           // lib.optionalAttrs cfg.prowlarr.enable {
@@ -369,35 +486,63 @@ in
               ports = lib.optional (
                 !prowlarrInVpn
               ) "127.0.0.1:${toString cfg.prowlarr.port}:${toString cfg.prowlarr.port}";
-              networks = lib.optional (!prowlarrInVpn) "podman-arr";
-              extraOptions = lib.optionals prowlarrInVpn [
-                "--network=ns:${netnsPath}"
-                "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
-              ];
+              extraOptions =
+                prowlarrLimits
+                ++ lib.optionals prowlarrInVpn [
+                  "--network=ns:${netnsPath}"
+                  "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+                ];
             };
           }
           // mkArrContainer "radarr" cfg.radarr "movies"
           // mkArrContainer "sonarr" cfg.sonarr "tv"
-          // mkArrContainer "lidarr" cfg.lidarr "music"
-          // mkArrContainer "bazarr" cfg.bazarr "subtitles";
+          // mkArrContainer "lidarr" cfg.lidarr "music";
       };
     };
 
     systemd = {
+      # The containers have no root user that can change the owner.
+      tmpfiles.rules = map mkConfigDirRule (
+        lib.attrNames managers
+        ++ lib.optional cfg.prowlarr.enable "prowlarr"
+        ++ lib.optional cfg.qbittorrent.enable "qbittorrent"
+      );
+
       services =
-        lib.mapAttrs'
-          (
-            name: _:
-            lib.nameValuePair "podman-${name}" {
-              serviceConfig.ExecStartPre = lib.mkBefore [ restoreNetworks ];
-            }
-          )
-          (managers // lib.optionalAttrs (cfg.prowlarr.enable && !prowlarrInVpn) { inherit (cfg) prowlarr; })
+        lib.optionalAttrs (mediaDirs != [ ]) {
+          torrent-stack-media-dirs = {
+            description = "Create torrent stack media folders on the mounted data root";
+            wantedBy = [ "multi-user.target" ];
+            after = [
+              "local-fs.target"
+              "zfs-mount.service"
+            ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = lib.getExe mediaDirsScript;
+            };
+          };
+        }
+        // lib.mapAttrs' (
+          name: _:
+          lib.nameValuePair "podman-${name}" {
+            requires = [ "torrent-stack-media-dirs.service" ];
+            after = [ "torrent-stack-media-dirs.service" ];
+          }
+        ) managers
         // lib.optionalAttrs cfg.qbittorrent.enable {
           podman-qbittorrent = {
             bindsTo = [ "wg-netns.service" ];
-            requires = [ "wg-netns.service" ];
-            after = [ "wg-netns.service" ];
+            requires = [
+              "wg-netns.service"
+              "torrent-stack-media-dirs.service"
+            ];
+            after = [
+              "wg-netns.service"
+              "torrent-stack-media-dirs.service"
+            ];
+            wantedBy = [ "wg-netns.service" ];
           };
         }
         // lib.optionalAttrs prowlarrInVpn {
@@ -405,6 +550,7 @@ in
             bindsTo = [ "wg-netns.service" ];
             requires = [ "wg-netns.service" ];
             after = [ "wg-netns.service" ];
+            wantedBy = [ "wg-netns.service" ];
           };
         }
         // lib.optionalAttrs (vpnNeeded && cfg.leakCheck.enable) {

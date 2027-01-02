@@ -1,6 +1,5 @@
 # Offline VM test for failure alerts and the backup heartbeat (ADR 0007).
-# The node is the real NAS host configuration with a local HTTP server in place of
-# ntfy.sh and Healthchecks.io.
+# The node is the real NAS host configuration with a local HTTP server in place of ntfy.sh.
 { pkgs, nasModules }:
 
 let
@@ -26,6 +25,8 @@ let
             record = {
                 "path": self.path,
                 "title": self.headers.get("Title"),
+                "delay": self.headers.get("Delay"),
+                "sequence_id": self.headers.get("X-Sequence-ID"),
                 "authorization": self.headers.get("Authorization"),
                 "injected": self.headers.get("X-Injected"),
                 "body": body,
@@ -53,6 +54,7 @@ let
     }).config;
 
   disabled = evalNas { homelab.alerting.enable = false; };
+  dmsDefault = evalNas { homelab.backups.enable = true; };
   storePath = evalNas {
     homelab.alerting.ntfy.urlFile = "${pkgs.writeText "example" "https://ntfy.example/topic"}";
   };
@@ -61,13 +63,36 @@ let
     # An operator creates the pool by hand, so there are no dataPoolDevices.
     homelab.storage.dataPoolMountpoint = "/tank";
   };
+  withNavidrome = evalNas { homelab.navidrome.enable = true; };
+  withNavidromeNoSidecar = evalNas {
+    homelab.navidrome = {
+      enable = true;
+      tailscaleSidecar.enable = false;
+    };
+  };
+  withSidecarNoKeyExpiry = evalNas {
+    homelab.tailscaleSidecars.custom = {
+      enable = true;
+      upstreamPort = 8080;
+      tags = [ "tag:custom" ];
+      requireKeyExpiryDisabled = false;
+    };
+  };
+  dmsOf = m: (evalNas m).homelab.alerting.dms;
+  evalFails = m: !(builtins.tryEval (builtins.deepSeq (dmsOf m) true)).success;
   rejects = text: config: lib.any (a: !a.assertion && lib.hasInfix text a.message) config.assertions;
+  hasAppOrSidecar = lib.any (
+    name: lib.hasPrefix "podman-" name || lib.hasPrefix "tailscale-sidecar-" name
+  );
+  watchedBy = config: config.homelab.alerting.watchedUnits;
+  watches = config: name: config.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ];
 in
 # Disabled alerting leaves no trace in the units, ZED, or smartd.
 assert
   !(lib.any (name: lib.hasPrefix "homelab-alert" name || lib.hasPrefix "homelab-dms" name) (
     lib.attrNames disabled.systemd.services
   ));
+assert !(disabled.systemd.services ? sanoid-snapshot-check);
 assert lib.all (s: s.onFailure == [ ] && s.onSuccess == [ ]) (
   lib.attrValues disabled.systemd.services
 );
@@ -75,15 +100,56 @@ assert !(disabled.systemd.services.restic-backups-offsite.serviceConfig ? Timeou
 assert !(disabled.services.zfs.zed.settings ? ZED_EMAIL_PROG);
 assert !disabled.services.smartd.notifications.mail.enable;
 assert !(rejects "homelab.alerting" disabled);
+# The scheduled missing-backup check stays off by default until verified on live ntfy.sh.
+assert !dmsDefault.homelab.alerting.dms.enable;
+assert !(dmsDefault.systemd.services ? homelab-dms-backup);
+assert dmsDefault.systemd.services.restic-backups-offsite.onSuccess == [ ];
+assert evalFails { homelab.alerting.dms.delayHours = 0; };
+assert evalFails { homelab.alerting.dms.delayHours = 73; };
+assert evalFails { homelab.alerting.dms.sequenceId = "bad id/with\nnewline"; };
 assert rejects "/nix/store" storePath;
 assert rejects "homelab-alert@" recursive;
 # NixOS imports and mounts the data pool at boot, and a failure sends an alert.
 assert lib.all (name: withPool.systemd.services.${name}.onFailure == [ "homelab-alert@%n.service" ])
   [
+    "sanoid-snapshot-check"
     "zfs-import-tank"
     "zfs-mount"
   ];
 assert withPool.systemd.services.zfs-import-tank.script != "";
+# Disabled apps and sidecars add no watched units.
+assert !(hasAppOrSidecar (watchedBy withPool));
+assert !(lib.any (lib.hasPrefix "tailscale-sidecar-") (lib.attrNames withPool.systemd.services));
+assert
+  !(lib.any (name: withPool.systemd.services ? "podman-${name}") [
+    "navidrome"
+    "jellyfin"
+    "bazarr"
+    "qbittorrent"
+    "prowlarr"
+    "radarr"
+    "sonarr"
+    "lidarr"
+  ]);
+# Enabled apps and their Tailscale sidecars are watched for failures.
+assert lib.all (watches withNavidrome) [
+  "podman-navidrome"
+  "tailscale-sidecar-navidrome"
+  "tailscale-sidecar-navidrome-serve"
+  "tailscale-sidecar-navidrome-key-expiry-check"
+];
+assert watches withNavidromeNoSidecar "podman-navidrome";
+assert !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (watchedBy withNavidromeNoSidecar));
+assert
+  !(lib.any (lib.hasPrefix "tailscale-sidecar-navidrome") (
+    lib.attrNames withNavidromeNoSidecar.systemd.services
+  ));
+assert lib.all (watches withSidecarNoKeyExpiry) [
+  "tailscale-sidecar-custom"
+  "tailscale-sidecar-custom-serve"
+];
+assert !(lib.elem "tailscale-sidecar-custom-key-expiry-check" (watchedBy withSidecarNoKeyExpiry));
+assert !(withSidecarNoKeyExpiry.systemd.services ? tailscale-sidecar-custom-key-expiry-check);
 
 pkgs.testers.runNixOSTest {
   name = "homelab-alerting";
@@ -98,6 +164,7 @@ pkgs.testers.runNixOSTest {
           allowInsecureHttp = true;
           retryIntervalSec = 3;
           ntfy.tokenFile = "/run/secrets/alerting-ntfy-token";
+          dms.enable = true;
           # The suffix is optional.
           watchedUnits = [
             "noisy.service"
@@ -136,6 +203,7 @@ pkgs.testers.runNixOSTest {
           [
             "restic-backups-offsite"
             "sanoid"
+            "sanoid-snapshot-check"
             "tailscale-key-expiry-check"
             "zfs-scrub"
           ]
@@ -197,7 +265,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Missing secrets do not fail the boot, and the journal has a warning"):
         nas.wait_until_succeeds("systemctl is-failed wg-netns.service", timeout=60)
-        for name in ["ntfy-url", "ntfy-token", "dms-backup-url"]:
+        for name in ["ntfy-url", "ntfy-token"]:
             nas.wait_until_succeeds(
                 f"journalctl -p warning -u homelab-alerting-check | grep -F /run/secrets/alerting-{name}", timeout=30
             )
@@ -205,11 +273,10 @@ pkgs.testers.runNixOSTest {
         assert requests() == []
 
     # Make the secrets at runtime, so no store path can contain them.
-    topic, token, dms = nas.succeed("for i in 1 2 3; do od -An -N12 -tx1 /dev/urandom | tr -d ' '; done").split()
+    topic, token = nas.succeed("for i in 1 2; do od -An -N12 -tx1 /dev/urandom | tr -d ' '; done").split()
     nas.succeed(
         "mkdir -p /run/secrets && cd /run/secrets && umask 077 && "
-        f"echo http://127.0.0.1:8099/{topic} >alerting-ntfy-url && echo {token} >alerting-ntfy-token && "
-        f"echo http://127.0.0.1:8099/{dms} >alerting-dms-backup-url"
+        f"echo http://127.0.0.1:8099/{topic} >alerting-ntfy-url && echo {token} >alerting-ntfy-token"
     )
 
     with subtest("A failed unit sends an alert without its log"):
@@ -226,18 +293,29 @@ pkgs.testers.runNixOSTest {
         wait_for_request("wg-netns.service")
         assert "homelab-alert@" in nas.succeed("systemctl show -p OnFailure --value netns@vpn.service")
 
-    with subtest("A good backup sends a heartbeat, and a bad database sends only an alert"):
+    with subtest("Good backups schedule and replace the missing-backup alert, and a bad database sends only an alert"):
         nas.succeed("mkdir -p /var/lib/app && sqlite3 /var/lib/app/app.db 'CREATE TABLE t (x); INSERT INTO t VALUES (1);'")
         nas.succeed("systemctl start restic-backups-offsite.service")
-        wait_for_request(dms)
+        first = wait_for_request("Source: backup-dms", 1)
+        assert first["path"] == f"/{topic}", first
+        assert first["authorization"] == f"Bearer {token}", first
+        assert first["delay"] == "36h", first
+        assert first["sequence_id"] == "backup-missing", first
         assert requests("restic-backups-offsite") == []
         assert nas.succeed("systemctl show -p TimeoutStartUSec --value restic-backups-offsite").strip() == "6h"
+
+        nas.succeed("systemctl start restic-backups-offsite.service")
+        second = wait_for_request("Source: backup-dms", 2)
+        assert second["path"] == f"/{topic}", second
+        assert second["delay"] == "36h", second
+        assert second["sequence_id"] == "backup-missing", second
 
         nas.succeed("echo 'this is not a database, and it is long enough to read' >/var/lib/app/app.db")
         nas.fail("systemctl start restic-backups-offsite.service")
         wait_for_request("restic-backups-offsite.service")
+        assert len(requests("Source: backup-dms")) == 2, requests("Source: backup-dms")
 
-    with subtest("A backup that is stopped before it completes sends no heartbeat"):
+    with subtest("A backup that is stopped before it completes sends no scheduled alert"):
         nas.succeed("mkdir -p /run/systemd/system/restic-backups-offsite.service.d")
         nas.succeed(
             "printf '[Service]\\nExecStart=\\nExecStart=/run/current-system/sw/bin/sleep 600\\nExecStartPre=\\n' "
@@ -247,7 +325,7 @@ pkgs.testers.runNixOSTest {
         nas.wait_until_succeeds("systemctl show -p SubState --value restic-backups-offsite | grep -x start", timeout=30)
         nas.succeed("systemctl stop restic-backups-offsite.service")
         wait_for_request("restic-backups-offsite.service", 2)
-        assert len(requests(dms)) == 1, requests(dms)
+        assert len(requests("Source: backup-dms")) == 2, requests("Source: backup-dms")
 
     with subtest("A real ZFS device fault sends an alert"):
         zed_rc = nas.succeed("cat /etc/zfs/zed.d/zed.rc")
@@ -277,6 +355,33 @@ pkgs.testers.runNixOSTest {
         )
         alert = wait_for_request("/dev/sdx")
         assert "failure: Health" in alert["body"] and "WX-123" not in alert["body"], alert
+
+    with subtest("A missing ZFS snapshot fails sanoid-snapshot-check and sends an alert"):
+        exec_start = nas.succeed("systemctl show -p ExecStart --value sanoid-snapshot-check.service")
+        assert "--monitor-snapshots" in exec_start, exec_start
+        nas.fail("systemctl start sanoid-snapshot-check.service")
+        wait_for_request("sanoid-snapshot-check.service")
+
+    with subtest("sanoid.service runs as DynamicUser oneshot and creates all snapshots before returning"):
+        assert nas.succeed("systemctl show -p Type --value sanoid.service").strip() == "oneshot"
+        assert nas.succeed("systemctl show -p DynamicUser --value sanoid.service").strip() == "yes"
+        nas.succeed("truncate -s 256M /var/lib/sanoid-tank.img")
+        nas.succeed("zpool create tank /var/lib/sanoid-tank.img")
+        for dataset in ("photos", "music", "documents", "media", "keepers"):
+            nas.succeed(f"zfs create tank/{dataset}")
+        # Clear cache left by the earlier missing-snapshot check when tank did not exist yet.
+        nas.succeed("rm -rf /var/cache/sanoid /var/cache/private/sanoid")
+        # No --wait flag: Type=oneshot must block until sanoid has created all snapshots.
+        nas.succeed("systemctl start sanoid.service")
+        snapshots = nas.succeed("zfs list -H -t snapshot -o name")
+        for dataset in ("photos", "music", "documents", "media", "keepers"):
+            assert f"tank/{dataset}@autosnap_" in snapshots, (
+                f"Expected sanoid snapshot for tank/{dataset}, got:\n{snapshots}"
+            )
+            assert nas.succeed(f"zfs allow tank/{dataset}").strip() == "", (
+                f"Expected zfs allow delegation to be cleaned up on tank/{dataset}"
+            )
+        nas.succeed("systemctl start sanoid-snapshot-check.service")
 
     with subtest("A failed disk monitor sends an alert"):
         # The VM has no SMART disk, so smartd fails.
@@ -336,7 +441,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("The secrets are not in arguments, the journal, units, or their scripts"):
         assert not any(r["secret_in_arguments"] for r in requests())
-        nas.succeed(f"printf '%s\\n' {topic} {token} {dms} >/run/patterns")
+        nas.succeed(f"printf '%s\\n' {topic} {token} >/run/patterns")
         nas.fail("journalctl --no-pager | grep -qFf /run/patterns")
         nas.fail("grep -rqFf /run/patterns /etc/systemd /run/systemd/system $(systemctl show -p ExecStart 'homelab-*' | grep -o '/nix/store/[^ ;]*' | sort -u)")
   '';

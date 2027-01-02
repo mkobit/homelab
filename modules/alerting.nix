@@ -7,6 +7,11 @@
 
 let
   cfg = config.homelab.alerting;
+  ociContainers = config.virtualisation.oci-containers.containers or { };
+  ociBackend = config.virtualisation.oci-containers.backend or "podman";
+  enabledSidecars = lib.filterAttrs (_: sidecar: sidecar.enable) (
+    config.homelab.tailscaleSidecars or { }
+  );
   torrentStack = config.homelab.torrentStack or { };
   backupsEnabled = config.homelab.backups.enable or false;
   backupUnit = "restic-backups-${config.homelab.backups.backupName}";
@@ -16,8 +21,7 @@ let
   secretFiles = [
     cfg.ntfy.urlFile
   ]
-  ++ lib.optional (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile
-  ++ lib.optional backupsEnabled cfg.dms.backupUrlFile;
+  ++ lib.optional (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile;
 
   # Usage: send URL_FILE TOKEN_FILE [CURL_ARG...]. TOKEN_FILE can be empty.
   # curl reads the secrets from stdin, and each secret must match a strict pattern, so it cannot
@@ -133,14 +137,25 @@ let
     '';
   };
 
-  pingBackupDms = pkgs.writeShellApplication {
-    name = "homelab-dms-ping";
+  scheduleBackupDms = pkgs.writeShellApplication {
+    name = "homelab-dms-schedule";
     runtimeInputs = [
       pkgs.coreutils
       pkgs.curl
     ];
     text = sendFunction + ''
-      send ${lib.escapeShellArg cfg.dms.backupUrlFile} ""
+      host="$(uname -n)"
+      delay="${toString cfg.dms.delayHours}h"
+      body="$(printf 'Host: %s\nSource: backup-dms\nNo good backup completed within %s.\nLast good backup: %s\nPriority: high' \
+        "$host" "$delay" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+      send ${lib.escapeShellArg cfg.ntfy.urlFile} ${
+        lib.escapeShellArg (lib.optionalString (cfg.ntfy.tokenFile != null) cfg.ntfy.tokenFile)
+      } \
+        --header "Title: $host: Missing backup" \
+        --header "Priority: high" \
+        --header "Delay: $delay" \
+        --header "X-Sequence-ID: ${cfg.dms.sequenceId}" \
+        --data-raw "$body"
     '';
   };
 
@@ -198,16 +213,26 @@ in
       };
     };
 
-    dms.backupUrlFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/run/secrets/alerting-dms-backup-url";
-      description = "File that contains the Healthchecks.io ping URL for the daily backup.";
+    dms = {
+      enable = lib.mkEnableOption "scheduled ntfy missing-backup alert (ADR 0007)";
+
+      delayHours = lib.mkOption {
+        type = lib.types.ints.between 1 72;
+        default = 36;
+        description = "Delay in hours before the scheduled missing-backup alert fires. ntfy limits scheduled delivery to 3 days (72 hours).";
+      };
+
+      sequenceId = lib.mkOption {
+        type = lib.types.strMatching "^[A-Za-z0-9._-]+$";
+        default = "backup-missing";
+        description = "Fixed ntfy X-Sequence-ID used so each good backup replaces the previous scheduled alert.";
+      };
     };
 
     watchedUnits = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Services that send an alert when they fail. The module adds the backup, storage, Tailscale, and VPN services of the active modules. Each name must be a service that exists on the host.";
+      description = "Services that send an alert when they fail. The module adds the backup, storage, Tailscale, app container, sidecar, and VPN services of the active modules. Each name must be a service that exists on the host.";
     };
 
     retryIntervalSec = lib.mkOption {
@@ -226,7 +251,11 @@ in
   config = lib.mkIf cfg.enable {
     homelab.alerting.watchedUnits =
       lib.optional backupsEnabled backupUnit
-      ++ lib.optional config.services.sanoid.enable "sanoid"
+      ++ lib.optionals config.services.sanoid.enable [
+        "sanoid"
+        # sanoid 2.3.0 exits 0 when a snapshot fails, so monitor snapshot freshness separately.
+        "sanoid-snapshot-check"
+      ]
       # These services send the disk and pool alerts, so their own failure must not be silent.
       ++ lib.optional config.services.smartd.enable "smartd"
       ++ lib.optional config.boot.zfs.enabled "zfs-zed"
@@ -235,6 +264,17 @@ in
         map (pool: "zfs-import-${pool}") config.boot.zfs.extraPools ++ [ "zfs-mount" ]
       )
       ++ lib.optional config.services.tailscale.enable "tailscale-key-expiry-check"
+      ++ map (name: "${ociBackend}-${name}") (lib.attrNames ociContainers)
+      ++ lib.flatten (
+        lib.mapAttrsToList (
+          name: sidecar:
+          [
+            "tailscale-sidecar-${name}"
+            "tailscale-sidecar-${name}-serve"
+          ]
+          ++ lib.optional sidecar.requireKeyExpiryDisabled "tailscale-sidecar-${name}-key-expiry-check"
+        ) enabledSidecars
+      )
       ++ lib.optional (config.boot.zfs.enabled && config.services.zfs.autoScrub.enable) "zfs-scrub"
       # The VPN units do not fail when they stop normally. The leak check finds a tunnel that is up
       # but has no connection.
@@ -269,21 +309,40 @@ in
         onFailure = [ "homelab-alert@%n.service" ];
       }))
 
+      (lib.mkIf config.services.sanoid.enable {
+        sanoid-snapshot-check = {
+          description = "Check that ZFS snapshots are up to date";
+          wants = [ "zfs-mount.service" ];
+          after = [ "zfs-mount.service" ];
+          path = lib.optional config.boot.zfs.enabled config.boot.zfs.package;
+          serviceConfig = {
+            Type = "oneshot";
+            # sanoid exits 1 (warning) or 2 (critical) when a snapshot is missing or stale.
+            ExecStart = "${config.services.sanoid.package}/bin/sanoid --monitor-snapshots --configdir /etc/sanoid";
+            NoNewPrivileges = "yes";
+            PrivateTmp = "yes";
+            ProtectHome = "yes";
+          };
+        };
+      })
+
       (lib.mkIf backupsEnabled {
         ${backupUnit} = {
-          onSuccess = [ "homelab-dms-backup.service" ];
+          onSuccess = lib.mkIf cfg.dms.enable [ "homelab-dms-backup.service" ];
           # Fail a backup that hangs. A large first upload can need a higher value.
           serviceConfig.TimeoutStartSec = lib.mkDefault "6h";
         };
+      })
 
+      (lib.mkIf (backupsEnabled && cfg.dms.enable) {
         homelab-dms-backup = {
-          description = "Report a successful backup to the dead man's switch";
+          description = "Schedule a missing-backup alert with ntfy";
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
-          unitConfig.ConditionPathExists = cfg.dms.backupUrlFile;
+          unitConfig.ConditionPathExists = cfg.ntfy.urlFile;
           serviceConfig = {
             Type = "oneshot";
-            ExecStart = lib.getExe pingBackupDms;
+            ExecStart = lib.getExe scheduleBackupDms;
           }
           // sandbox;
         };
@@ -323,6 +382,17 @@ in
         };
       }
     ];
+
+    systemd.timers = lib.mkIf config.services.sanoid.enable {
+      sanoid-snapshot-check = {
+        description = "Check ZFS snapshot freshness periodically";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "hourly";
+          Persistent = true;
+        };
+      };
+    };
 
     services.zfs.zed = {
       enableMail = false;

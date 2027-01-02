@@ -26,4 +26,5 @@ Check that the VPN network namespace does not leak traffic. The namespace comes 
 ## Verification
 
 - Run: `bash scripts/vpn/test-check-ip-leak.sh`
-- CI does not run this test script. `checks.x86_64-linux.vm-torrent-vpn` runs the leak check itself. [tests/vm-torrent-vpn.nix:check-ip-leak.sh]
+- CI runs this test script in the `vpn-leak-check` job. [.github/workflows/static-ci.yml:vpn-leak-check]
+- `checks.x86_64-linux.vm-torrent-vpn` runs the leak check itself. [tests/vm-torrent-vpn.nix:check-ip-leak.sh]

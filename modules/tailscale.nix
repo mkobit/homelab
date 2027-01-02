@@ -44,6 +44,10 @@
     };
     serviceConfig = {
       Type = "oneshot";
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
       ExecStart = "${pkgs.bash}/bin/bash ${../scripts/tailscale/check-key-expiry.sh}";
     };
   };

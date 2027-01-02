@@ -45,8 +45,14 @@ in
       "${poolName}/documents".useTemplate = [ "irreplaceable" ];
       # Optional local snapshots for replaceable media; excluded from offsite restic backups (BR-05).
       "${poolName}/media".useTemplate = [ "media" ];
+      # Hard-to-replace media moved from media; only a keeper backup job includes it (ADR 0004).
+      "${poolName}/keepers".useTemplate = [ "media" ];
     };
   };
+
+  # NixOS defines sanoid.service as Type=simple, so systemctl start returns before snapshots exist.
+  # Use oneshot while keeping DynamicUser=true and zfs allow delegation intact (BR-04).
+  systemd.services.sanoid.serviceConfig.Type = "oneshot";
 
   # The datasets have no fileSystems entries, so NixOS imports the pool only if it is in this list.
   # An operator creates the pool and then sets the mount point (docs/hardware-worksheet.md).
@@ -140,6 +146,10 @@ in
             options."com.sun:auto-snapshot" = "false";
           };
           media = {
+            type = "zfs_fs";
+            options."com.sun:auto-snapshot" = "false";
+          };
+          keepers = {
             type = "zfs_fs";
             options."com.sun:auto-snapshot" = "false";
           };

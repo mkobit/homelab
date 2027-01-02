@@ -30,4 +30,6 @@ Core project decisions are recorded here as Architecture Decision Records (ADRs)
 
 - [NAS deployment workflow](../deploy-workflow.md)
 
+- [App credentials](../app-credentials.md)
+
 - [Local cloud requirements for apps, media, and networking](local-cloud-requirements.md)

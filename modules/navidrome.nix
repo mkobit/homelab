@@ -7,6 +7,7 @@
 
 let
   ociImage = import ../lib/oci-image.nix { inherit lib; };
+  linuxserver = import ../lib/linuxserver.nix;
   cfg = config.homelab.navidrome;
 
   dataPoolMountpoint = config.homelab.storage.dataPoolMountpoint or null;
@@ -30,14 +31,20 @@ in
 
     uid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2102;
       description = "Numeric UID of the Navidrome process. It must be able to read musicDir.";
     };
 
     gid = lib.mkOption {
       type = lib.types.int;
-      default = 1000;
+      default = 2102;
       description = "Numeric GID of the Navidrome process. It must be able to read musicDir.";
+    };
+
+    mediaGid = lib.mkOption {
+      type = lib.types.int;
+      default = 2100;
+      description = "Numeric supplementary GID for reading the shared music library.";
     };
 
     musicDir = lib.mkOption {
@@ -63,7 +70,7 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music. On a new or reset instance, anyone who can connect can create the admin account, so keep this false until you create it through an SSH tunnel to 127.0.0.1:4533.";
+        description = "Expose Navidrome over Tailscale HTTPS as the host name music with tag:music. On a new or reset instance, anyone who can connect can create the admin account, so use homelab.appCredentials. It keeps the sidecar off until the account exists.";
       };
 
       authKeyFile = lib.mkOption {
@@ -98,6 +105,17 @@ in
       services.podman-navidrome.unitConfig.ConditionPathExists = cfg.environmentFiles;
     };
 
+    users = lib.mkMerge [
+      (linuxserver.account {
+        inherit (cfg) uid gid;
+      })
+      {
+        groups."media-${toString cfg.mediaGid}" = {
+          gid = cfg.mediaGid;
+        };
+      }
+    ];
+
     virtualisation = {
       podman.enable = lib.mkDefault true;
       oci-containers = {
@@ -119,6 +137,7 @@ in
           };
           extraOptions = [
             "--user=${toString cfg.uid}:${toString cfg.gid}"
+            "--group-add=${toString cfg.mediaGid}"
             "--cap-drop=ALL"
             "--security-opt=no-new-privileges"
             # Podman puts the container in its own cgroup, so MemoryMax on the unit does not limit it.

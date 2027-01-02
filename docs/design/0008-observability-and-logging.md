@@ -4,8 +4,7 @@ Status: **Accepted** (`homelab-noj.2`). Build it after the NAS runs.
 
 ## Context
 
-This document synthesizes the Elephant-Goldfish Model (EGM) review across `egm-design`, `egm-zoom-out`, and `egm-implementation-readiness` for `homelab-noj.1`.
-It defines the observability, metrics, bounded rotating logs, and admin dashboard architecture for `BR-01`–`BR-07`, [ADR 0004](0004-backups-and-volume-isolation.md), [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md), and [ADR 0007](0007-alerting-and-notifications.md).
+This document defines the observability, metrics, bounded rotating logs, and admin dashboard architecture for `BR-01`–`BR-07`, [ADR 0004](0004-backups-and-volume-isolation.md), [ADR 0006](0006-agentic-workflow-ci-and-module-architecture.md), and [ADR 0007](0007-alerting-and-notifications.md).
 
 The observability design must satisfy five constraints:
 - Enforce `BR-01` and `BR-02` with zero public ingress, `127.0.0.1`-only bindings, `tag:admin-apps` (`autogroup:admin`) Tailscale access, and zero `vpn-netns` coupling.
@@ -140,10 +139,3 @@ Verify seven behaviors in the offline VM suite:
 5. `tailscale-sidecar-observability.service`, `tailscale-sidecar-observability-serve.service`, and `tailscale-sidecar-observability-key-expiry-check.timer` are active and enabled (matching [tests/vm-jellyfin.nix](../../tests/vm-jellyfin.nix)).
 6. `.nobackup` sentinel files exist in observability and log state directories (`BR-05`), and zero ephemeral secret values appear in `/nix/store`, `/etc/grafana.ini`, `systemctl cat grafana.service`, or `journald` (`BR-03`).
 7. On `nas_disabled`, zero observability or observability-sidecar units exist, and `checks.x86_64-linux.vm-smoke` stays green when `homelab.secrets.defaultSopsFile = null`.
-
-## Human approval gate (`homelab-noj.2`)
-
-Resolve these three decisions in `homelab-noj.2` before implementing `homelab-noj.3`:
-1. Approve VictoriaMetrics (`30d` retention, `60s` scrape interval, `2GB` min free space) over Prometheus, and bounded `systemd-journald` (`1G` max, `30day` retention) with no separate log DB in v1.
-2. Approve Grafana admin access via `homelab.tailscaleSidecars.observability` (`tag:admin-apps`, `autogroup:admin` only) with local SOPS credentials via `LoadCredential=` (no `auth.proxy` Admin, no anonymous access).
-3. Confirm `homelab.observability.enable = true` as the default on `hosts/nas` (guarded by `ConditionPathExists`) and confirm deferring NUT UPS, active SMART, and RAPL `PkgWatt` polling until post-procurement.

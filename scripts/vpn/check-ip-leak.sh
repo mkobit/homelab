@@ -35,7 +35,7 @@ check_ipv6_disabled() {
   [[ "$all_ra" == "0" ]] || die "net.ipv6.conf.all.accept_ra must be 0 inside netns/${VPN_NAMESPACE} (got: ${all_ra})"
 
   ipv6_addrs="$("$IP_BIN" -n "$VPN_NAMESPACE" -6 addr show)"
-  if printf '%s\n' "$ipv6_addrs" | grep -q 'inet6 '; then
+  if grep -q 'inet6 ' <<< "$ipv6_addrs"; then
     die "IPv6 address detected inside netns/${VPN_NAMESPACE}"
   fi
 }
@@ -56,10 +56,10 @@ check_tunnel_route() {
   local link_out route_out
 
   link_out="$("$IP_BIN" -n "$VPN_NAMESPACE" link show dev "$VPN_INTERFACE")"
-  printf '%s\n' "$link_out" | grep -q 'UP' || die "Interface ${VPN_INTERFACE} is not UP inside netns/${VPN_NAMESPACE}"
+  grep -q 'UP' <<< "$link_out" || die "Interface ${VPN_INTERFACE} is not UP inside netns/${VPN_NAMESPACE}"
 
   route_out="$("$IP_BIN" -n "$VPN_NAMESPACE" route show default dev "$VPN_INTERFACE")"
-  printf '%s\n' "$route_out" | grep -q '^default' || die "Default route does not use ${VPN_INTERFACE} inside netns/${VPN_NAMESPACE}"
+  grep -q '^default' <<< "$route_out" || die "Default route does not use ${VPN_INTERFACE} inside netns/${VPN_NAMESPACE}"
 }
 
 is_ipv4() {

@@ -57,12 +57,13 @@ let
     EOF
   '';
 
-  wgUpScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-up" ''
+  wgStartScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-start" ''
     set -euo pipefail
 
+    # Exit 78 (EX_CONFIG) so systemd does not retry a missing configuration file.
     if [ ! -r "${cfg.configFile}" ]; then
       echo "WireGuard configuration file is not readable: ${cfg.configFile}" >&2
-      exit 1
+      exit 78
     fi
 
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link del "${cfg.interfaceName}" 2>/dev/null || true
@@ -76,10 +77,7 @@ let
     '') cfg.addresses}
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link set "${cfg.interfaceName}" up
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route replace default dev "${cfg.interfaceName}"
-  '';
 
-  wgVerifyScript = pkgs.writeShellScript "wg-netns-${cfg.namespace}-verify" ''
-    set -euo pipefail
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" link show dev "${cfg.interfaceName}" | grep -q 'UP'
     ${pkgs.iproute2}/bin/ip -n "${cfg.namespace}" route show default dev "${cfg.interfaceName}" | grep -q '^default'
 
@@ -92,7 +90,7 @@ let
       if ${pkgs.iproute2}/bin/ip netns exec "${cfg.namespace}" \
         ${pkgs.wireguard-tools}/bin/wg show "${cfg.interfaceName}" latest-handshakes \
         | ${pkgs.gawk}/bin/awk '$2 > 0 { ready = 1 } END { exit !ready }'; then
-        exit 0
+        exec ${config.systemd.package}/bin/systemd-notify --ready
       fi
       sleep 1
     done
@@ -155,15 +153,10 @@ in
         };
         description = ''
           Web UI ports in the VPN namespace that the host can reach. Each entry
-          makes a <name>-control-proxy socket on the same port of each listen address.
+          makes a <name>-control-proxy socket on the same port of 127.0.0.1 (BR-01).
         '';
       };
 
-      listenAddresses = lib.mkOption {
-        type = lib.types.listOf (lib.types.strMatching "127\\.0\\.0\\.1|10(\\.[0-9]{1,3}){3}");
-        default = [ "127.0.0.1" ];
-        description = "Host loopback and container bridge addresses for the control sockets (BR-01).";
-      };
     };
   };
 
@@ -218,12 +211,21 @@ in
           "network.target"
         ];
         wantedBy = lib.mkIf cfg.autoStart [ "multi-user.target" ];
+        unitConfig = {
+          # Bounded retry: at most 4 attempts in 5 minutes (1 initial + 3 retries).
+          StartLimitIntervalSec = "5min";
+          StartLimitBurst = 4;
+        };
         serviceConfig = {
-          Type = "oneshot";
+          Type = "notify";
           RemainAfterExit = true;
-          ExecStart = wgUpScript;
-          ExecStartPost = wgVerifyScript;
+          NotifyAccess = "main";
+          ExecStart = wgStartScript;
           ExecStopPost = "-${pkgs.iproute2}/bin/ip -n ${cfg.namespace} link del ${cfg.interfaceName}";
+          Restart = "on-failure";
+          RestartSec = "15s";
+          # Do not retry missing or unreadable configuration files (EX_CONFIG).
+          RestartPreventExitStatus = [ 78 ];
         };
       };
     }
@@ -254,12 +256,15 @@ in
       bindsTo = [ "wg-netns.service" ];
       requires = [ "wg-netns.service" ];
       after = [ "wg-netns.service" ];
+      wantedBy = [ "wg-netns.service" ];
       serviceConfig = {
         NetworkNamespacePath = netnsPath;
         BindReadOnlyPaths = [ "${resolvConfPath}:/etc/resolv.conf" ];
       };
     });
 
+    # An app must not connect here directly: a socket on its bridge would open every VPN port to it.
+    # modules/app-networks.nix makes the paths to one port.
     # The sockets open after the VPN is ready and close when it stops (BR-02).
     systemd.sockets = lib.mapAttrs' (
       name: port:
@@ -282,9 +287,7 @@ in
         before = [ "shutdown.target" ];
         conflicts = [ "shutdown.target" ];
         socketConfig = {
-          ListenStream = map (address: "${address}:${toString port}") cfg.controlProxy.listenAddresses;
-          # Podman creates the bridge address only when a container uses the bridge.
-          FreeBind = true;
+          ListenStream = "127.0.0.1:${toString port}";
         };
       }
     ) cfg.controlProxy.ports;
